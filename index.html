@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>눈 굴리기</title>
+<meta name="claude:search" content="3D 겨울 눈밭에서 눈덩이를 WASD로 굴리는 캐주얼 웹 게임. 굴러간 거리만큼 점수가 쌓이고, 빛나는 눈꽃 결정을 줍거나 눈사람을 부수면 보너스, 나무에 부딪히면 배율이 초기화된다. 오후에서 노을, 오로라가 뜨는 밤, 새벽으로 시간이 흐르고, 눈 위에 굴린 자국이 패이며, 통나무집 창문이 불을 밝힌다. 누적 점수와 위치가 저장되어 이어서 할 수 있다.">
+<meta name="description" content="WASD로 굴리는 3D 겨울 눈덩이 게임. 굴러간 만큼 점수가 쌓이고 기록은 계속 이어집니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@700&family=Gowun+Dodum&display=swap" rel="stylesheet">
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js">
+<style>
+:root{color-scheme:light;--deep:#26355a}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#c9d2e4;font-family:'Gowun Dodum',system-ui,sans-serif;color:#fff;user-select:none;-webkit-user-select:none;touch-action:none}
+canvas{display:block;position:fixed;inset:0}
+.sh{text-shadow:0 1px 2px rgba(20,30,60,.5),0 0 20px rgba(20,30,60,.3)}
+#hud{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .8s}
+#hud.on{opacity:1}
+#score{position:absolute;left:26px;top:20px}
+#sc{display:block;font:700 56px/1.02 'Gowun Batang',serif;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+#sub{font-size:16px;display:flex;gap:8px;align-items:center;margin-top:4px}
+#mult{padding:1px 10px;border-radius:20px;background:rgba(255,255,255,.2)}
+#mult.hot{background:rgba(255,214,150,.35)}
+#total{position:absolute;right:26px;top:22px;text-align:right;font-size:15px;line-height:1.55}
+#tot{font:700 24px 'Gowun Batang',serif;font-variant-numeric:tabular-nums}
+#clock{opacity:.85}
+#hint{position:absolute;left:12px;right:12px;bottom:24px;text-align:center;font-size:15px;opacity:.92;transition:opacity 1.5s}
+#toast{position:absolute;left:0;right:0;top:24%;text-align:center;font:700 32px 'Gowun Batang',serif;opacity:0;transform:translateY(10px) scale(.98);transition:opacity .35s,transform .35s}
+#toast.show{opacity:1;transform:none}
+#veil{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 45%,rgba(20,30,60,.05),rgba(20,30,60,.38));transition:opacity .8s}
+#veil.off{opacity:0;pointer-events:none}
+#card{text-align:center;padding:24px;max-width:560px}
+#card h1{font:700 clamp(54px,12vw,104px)/1 'Gowun Batang',serif;margin:0 0 14px;letter-spacing:-.03em}
+#card p{margin:0 0 4px;font-size:17px}
+#rec{margin:16px 0 24px;font-size:15px;min-height:1.5em;line-height:1.6}
+button{font:inherit;cursor:pointer}
+#go{font:700 21px 'Gowun Batang',serif;color:var(--deep);background:#fff;border:0;border-radius:40px;padding:15px 38px;min-height:50px;box-shadow:0 8px 30px rgba(20,30,70,.3);transition:transform .15s,box-shadow .15s}
+#go:hover{transform:translateY(-2px);box-shadow:0 12px 34px rgba(20,30,70,.35)}
+#go:disabled{opacity:.6;cursor:wait;transform:none}
+#go:focus-visible,#reset:focus-visible,#mute:focus-visible{outline:3px solid #a8d0ff;outline-offset:3px}
+#keys{margin-top:20px;font-size:14px;opacity:.9}
+#reset{display:block;margin:10px auto 0;background:none;border:0;color:#fff;opacity:.75;font-size:14px;text-decoration:underline;min-height:44px}
+#reset[hidden]{display:none}
+#load{margin-top:12px;font-size:14px;opacity:.9;min-height:1.4em}
+#mute{position:fixed;right:16px;bottom:14px;width:46px;height:46px;border-radius:50%;border:0;background:rgba(255,255,255,.18);color:#fff;font-size:13px;z-index:3}
+#jump{position:fixed;right:22px;bottom:82px;width:78px;height:78px;border-radius:50%;border:2px solid rgba(255,255,255,.6);background:rgba(255,255,255,.18);color:#fff;font-size:15px;display:none;z-index:3}
+#joy{position:fixed;width:116px;height:116px;margin:-58px 0 0 -58px;border-radius:50%;border:2px solid rgba(255,255,255,.55);display:none;pointer-events:none;z-index:3}
+#joy i{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px;border-radius:50%;background:rgba(255,255,255,.7)}
+@media(max-width:600px){#sc{font-size:42px}#total{font-size:13px;right:14px;top:18px}#tot{font-size:19px}#score{left:14px;top:14px}#hint{font-size:13px;bottom:120px}#toast{font-size:24px}}
+@media(prefers-reduced-motion:reduce){#hud,#veil,#toast,#go,#hint{transition:none}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="veil"><div id="card" class="sh">
+  <h1>눈 굴리기</h1>
+  <p>올 겨울, 아무 생각 없이 눈덩이가 되어 굴러보세요.</p>
+  <p id="lead2">굴러간 만큼 점수가 쌓이고, 기록은 계속 이어집니다.</p>
+  <div id="rec"></div>
+  <button id="go" type="button" disabled>굴리기 시작</button>
+  <div id="load">눈밭을 준비하는 중…</div>
+  <div id="keys">WASD · 방향키 굴리기 &nbsp;·&nbsp; Space 점프 &nbsp;·&nbsp; Esc 멈춤 &nbsp;·&nbsp; M 소리</div>
+  <button id="reset" type="button" hidden>기록 지우기</button>
+</div></div>
+<div id="hud" class="sh">
+  <div id="score"><span id="sc">0</span><div id="sub"><span id="dist">0 m</span><span id="mult">×1.0</span></div></div>
+  <div id="total">누적 <span id="tot">0</span>점<br><span id="totd">0 m 굴림</span><br><span id="clock">오후</span></div>
+  <div id="toast"></div>
+  <div id="hint">빛나는 눈꽃 결정 +50 · 배율 ↑ &nbsp;·&nbsp; 눈사람은 세게 박으면 와장창 &nbsp;·&nbsp; 나무는 조심</div>
+</div>
+<button id="mute" type="button" aria-label="소리 끄기">소리</button>
+<button id="jump" type="button" aria-label="점프">점프</button>
+<div id="joy"><i></i></div>
+<script>
+addEventListener('error', e => { const l = document.getElementById('load'); if (l) l.textContent = '불러오지 못했어요. 새로고침해 주세요. (' + (e.message || '네트워크') + ')'; });
+setTimeout(() => { if (!window.__snowReady){ const l = document.getElementById('load'); if (l) l.textContent = '조금 오래 걸리네요… 네트워크를 확인하고 새로고침해 주세요.'; } }, 20000);
+</script>
+<script type="module" src="game.js"></script>
+</body>
+</html>
