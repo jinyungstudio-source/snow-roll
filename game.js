@@ -94,18 +94,18 @@ composer.addPass(grade);
 
 /* ================= 시간대 팔레트 ================= */
 const C = h => new THREE.Color(h);
-const AZ = new THREE.Vector3(-.5, 0, -.86).normalize();
+const AZ = new THREE.Vector3(-.85, 0, -.38).normalize();
 const elev = e => new THREE.Vector3(AZ.x*Math.cos(e), Math.sin(e), AZ.z*Math.cos(e)).normalize();
 const MOON = new THREE.Vector3(.42, .5, -.76).normalize();
-const DAY = {top:C(0x6b8fcb), hor:C(0xdde3ee), sun:C(0xfff1e2), si:2.1, hs:C(0xc8d8f2), hg:C(0xf0f2f8), hi:.85, sd:elev(.42), ld:elev(.42), sv:1, night:0, aur:0, exp:.8, gl:7, mtn:C(0xe9eef8), win:0, fl:1, smoke:C(0xd8dbe4)};
-const NIGHT = {top:C(0x060a18), hor:C(0x1b2849), sun:C(0x9db4ff), si:.8, hs:C(0x2c3d6e), hg:C(0x2b3454), hi:.6, sd:elev(-.35), ld:MOON, sv:0, night:1, aur:1, exp:1.2, gl:1.8, mtn:C(0x2b3962), win:1, fl:.5, smoke:C(0x3a4466)};
+const DAY = {top:C(0x6b8fcb), hor:C(0xdde3ee), sun:C(0xfff1e2), si:2.1, hs:C(0xc8d8f2), hg:C(0xf0f2f8), hi:1.1, sd:elev(.42), ld:elev(.42), sv:1, night:0, aur:0, exp:1.0, gl:7, mtn:C(0xe9eef8), win:0, fl:1, smoke:C(0xd8dbe4)};
+const NIGHT = {top:C(0x060a18), hor:C(0x1b2849), sun:C(0x9db4ff), si:.8, hs:C(0x2c3d6e), hg:C(0x2b3454), hi:.6, sd:elev(-.35), ld:MOON, sv:0, night:1, aur:1, exp:1.4, gl:1.8, mtn:C(0x2b3962), win:1, fl:.5, smoke:C(0x3a4466)};
 const KEYS = [
   {t:0, ...DAY},
-  {t:.2, top:C(0x5774ad), hor:C(0xf1c5ab), sun:C(0xffb27c), si:2.0, hs:C(0xb9c3e6), hg:C(0xf1e1da), hi:.75, sd:elev(.1), ld:elev(.14), sv:1, night:0, aur:0, exp:.85, gl:8, mtn:C(0xf3d6cb), win:.25, fl:.95, smoke:C(0xe9cfc6)},
-  {t:.32, top:C(0x2b3b6d), hor:C(0x9da5d0), sun:C(0x9aa6e0), si:.5, hs:C(0x7180b8), hg:C(0x8f97bd), hi:.75, sd:elev(-.06), ld:MOON, sv:.3, night:.35, aur:.1, exp:1, gl:2, mtn:C(0x8e98c6), win:1, fl:.7, smoke:C(0x8890b0)},
+  {t:.2, top:C(0x5774ad), hor:C(0xf1c5ab), sun:C(0xffb27c), si:2.0, hs:C(0xb9c3e6), hg:C(0xf1e1da), hi:.95, sd:elev(.1), ld:elev(.14), sv:1, night:0, aur:0, exp:1.0, gl:8, mtn:C(0xf3d6cb), win:.25, fl:.95, smoke:C(0xe9cfc6)},
+  {t:.32, top:C(0x2b3b6d), hor:C(0x9da5d0), sun:C(0x9aa6e0), si:.5, hs:C(0x7180b8), hg:C(0x8f97bd), hi:.75, sd:elev(-.06), ld:MOON, sv:.3, night:.35, aur:.1, exp:1.15, gl:2, mtn:C(0x8e98c6), win:1, fl:.7, smoke:C(0x8890b0)},
   {t:.44, ...NIGHT},
   {t:.74, ...NIGHT, top:C(0x0a1024), aur:.7},
-  {t:.88, top:C(0x4e5f95), hor:C(0xefc0c6), sun:C(0xffc2a6), si:1.6, hs:C(0xaab3dc), hg:C(0xe9d7dd), hi:.75, sd:elev(.07), ld:elev(.12), sv:1, night:.1, aur:0, exp:.85, gl:7, mtn:C(0xe2c6d1), win:.3, fl:.9, smoke:C(0xe0cbd0)},
+  {t:.88, top:C(0x4e5f95), hor:C(0xefc0c6), sun:C(0xffc2a6), si:1.6, hs:C(0xaab3dc), hg:C(0xe9d7dd), hi:.95, sd:elev(.07), ld:elev(.12), sv:1, night:.1, aur:0, exp:1.0, gl:7, mtn:C(0xe2c6d1), win:.3, fl:.9, smoke:C(0xe0cbd0)},
   {t:1, ...DAY}
 ];
 const ST = {};
@@ -233,7 +233,7 @@ function stamp(x, z, r, a){
 function trailFade(){ tctx.globalCompositeOperation = 'destination-out'; tctx.fillStyle = 'rgba(0,0,0,.02)'; tctx.fillRect(0,0,TRS,TRS); tctx.globalCompositeOperation = 'source-over'; trailDirty = true; }
 
 const groundU = {uTrail:{value:trailTex}, uTrailO:{value:trailO}, uTrailS:{value:TRW}, uGlint:{value:new THREE.Color()}};
-const groundMat = new THREE.MeshStandardMaterial({color:0xf3f6fc, roughness:.86, normalMap:snowN, normalScale:new THREE.Vector2(.55,.55)});
+const groundMat = new THREE.MeshStandardMaterial({color:0xf3f6fc, roughness:.86, normalMap:snowN, normalScale:new THREE.Vector2(.35,.35)});
 groundMat.onBeforeCompile = s => {
   Object.assign(s.uniforms, groundU);
   s.vertexShader = s.vertexShader
