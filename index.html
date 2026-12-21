@@ -43,6 +43,7 @@ button{font:inherit;cursor:pointer}
 #keys{margin-top:20px;font-size:14px;opacity:.9}
 #reset{display:block;margin:10px auto 0;background:none;border:0;color:#fff;opacity:.75;font-size:14px;text-decoration:underline;min-height:44px}
 #reset[hidden]{display:none}
+#gh{display:inline-block;margin-top:6px;color:#fff;opacity:.8;font-size:13px;padding:12px 4px}
 #load{margin-top:12px;font-size:14px;opacity:.9;min-height:1.4em}
 #mute{position:fixed;right:16px;bottom:14px;width:46px;height:46px;border-radius:50%;border:0;background:rgba(255,255,255,.18);color:#fff;font-size:13px;z-index:3}
 #jump{position:fixed;right:22px;bottom:82px;width:78px;height:78px;border-radius:50%;border:2px solid rgba(255,255,255,.6);background:rgba(255,255,255,.18);color:#fff;font-size:15px;display:none;z-index:3}
@@ -63,6 +64,7 @@ button{font:inherit;cursor:pointer}
   <div id="load">눈밭을 준비하는 중…</div>
   <div id="keys">WASD · 방향키 굴리기 &nbsp;·&nbsp; Space 점프 &nbsp;·&nbsp; Esc 멈춤 &nbsp;·&nbsp; M 소리</div>
   <button id="reset" type="button" hidden>기록 지우기</button>
+  <a id="gh" href="https://jinyungstudio-source.github.io/snow-roll/" target="_blank" rel="noopener">친구에게 공유하기 · jinyungstudio-source.github.io/snow-roll</a>
 </div></div>
 <div id="hud" class="sh">
   <div id="score"><span id="sc">0</span><div id="sub"><span id="dist">0 m</span><span id="mult">×1.0</span></div></div>
@@ -77,6 +79,6 @@ button{font:inherit;cursor:pointer}
 addEventListener('error', e => { const l = document.getElementById('load'); if (l) l.textContent = '불러오지 못했어요. 새로고침해 주세요. (' + (e.message || '네트워크') + ')'; });
 setTimeout(() => { if (!window.__snowReady){ const l = document.getElementById('load'); if (l) l.textContent = '조금 오래 걸리네요… 네트워크를 확인하고 새로고침해 주세요.'; } }, 20000);
 </script>
-<script type="module" src="game.js"></script>
+<script type="module" src="game.js?v=3"></script>
 </body>
 </html>
