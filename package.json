@@ -1,0 +1,14 @@
+{
+  "name": "snow-roll",
+  "private": true,
+  "scripts": {
+    "build": "esbuild game.js --bundle --minify --target=chrome64 --outfile=game.bundle.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.170.0"
+  },
+  "dependencies": {
+    "firebase": "13.5.1"
+  }
+}

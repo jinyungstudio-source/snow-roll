@@ -1,0 +1,61 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rooms": {
+      "$r": {
+        ".read": "auth!=null&&$r.matches(/^([A-HJKMNP-Z2-9]{5}|plaza([1-9]|1[0-2]))$/)",
+        "p": {
+          "$k": {
+            ".write": "auth!=null&&$r.matches(/^([A-HJKMNP-Z2-9]{5}|plaza([1-9]|1[0-2]))$/)&&$k.matches(/^[0-7]$/)&&(data.exists()?data.child('u').val()===auth.uid:newData.child('u').val()===auth.uid)",
+            ".validate": "newData.hasChildren(['u','n','s'])",
+            "u": {
+              ".validate": "newData.val()===auth.uid"
+            },
+            "n": {
+              ".validate": "newData.isString()&&newData.val().length>=1&&newData.val().length<=10"
+            },
+            "s": {
+              ".validate": "newData.isString()&&newData.val().length<120&&newData.val().matches(/^[-0-9.,]+$/)"
+            },
+            "$x": {
+              ".validate": false
+            }
+          }
+        },
+        "w": {
+          ".write": "auth!=null&&!newData.exists()&&(root.child('rooms/'+$r+'/p/0/u').val()===auth.uid||root.child('rooms/'+$r+'/p/1/u').val()===auth.uid||root.child('rooms/'+$r+'/p/2/u').val()===auth.uid||root.child('rooms/'+$r+'/p/3/u').val()===auth.uid||root.child('rooms/'+$r+'/p/4/u').val()===auth.uid||root.child('rooms/'+$r+'/p/5/u').val()===auth.uid||root.child('rooms/'+$r+'/p/6/u').val()===auth.uid||root.child('rooms/'+$r+'/p/7/u').val()===auth.uid)",
+          "$key": {
+            ".write": "auth!=null&&(root.child('rooms/'+$r+'/p/0/u').val()===auth.uid||root.child('rooms/'+$r+'/p/1/u').val()===auth.uid||root.child('rooms/'+$r+'/p/2/u').val()===auth.uid||root.child('rooms/'+$r+'/p/3/u').val()===auth.uid||root.child('rooms/'+$r+'/p/4/u').val()===auth.uid||root.child('rooms/'+$r+'/p/5/u').val()===auth.uid||root.child('rooms/'+$r+'/p/6/u').val()===auth.uid||root.child('rooms/'+$r+'/p/7/u').val()===auth.uid)",
+            ".validate": "$key.length<24&&newData.isNumber()&&newData.val()>=-10&&newData.val()<=10"
+          }
+        },
+        "e": {
+          ".write": "auth!=null&&!newData.exists()&&(root.child('rooms/'+$r+'/p/0/u').val()===auth.uid||root.child('rooms/'+$r+'/p/1/u').val()===auth.uid||root.child('rooms/'+$r+'/p/2/u').val()===auth.uid||root.child('rooms/'+$r+'/p/3/u').val()===auth.uid||root.child('rooms/'+$r+'/p/4/u').val()===auth.uid||root.child('rooms/'+$r+'/p/5/u').val()===auth.uid||root.child('rooms/'+$r+'/p/6/u').val()===auth.uid||root.child('rooms/'+$r+'/p/7/u').val()===auth.uid)",
+          "$k": {
+            ".write": "auth!=null&&!newData.exists()&&(root.child('rooms/'+$r+'/p/0/u').val()===auth.uid||root.child('rooms/'+$r+'/p/1/u').val()===auth.uid||root.child('rooms/'+$r+'/p/2/u').val()===auth.uid||root.child('rooms/'+$r+'/p/3/u').val()===auth.uid||root.child('rooms/'+$r+'/p/4/u').val()===auth.uid||root.child('rooms/'+$r+'/p/5/u').val()===auth.uid||root.child('rooms/'+$r+'/p/6/u').val()===auth.uid||root.child('rooms/'+$r+'/p/7/u').val()===auth.uid)",
+            "$id": {
+              ".write": "auth!=null&&(root.child('rooms/'+$r+'/p/0/u').val()===auth.uid||root.child('rooms/'+$r+'/p/1/u').val()===auth.uid||root.child('rooms/'+$r+'/p/2/u').val()===auth.uid||root.child('rooms/'+$r+'/p/3/u').val()===auth.uid||root.child('rooms/'+$r+'/p/4/u').val()===auth.uid||root.child('rooms/'+$r+'/p/5/u').val()===auth.uid||root.child('rooms/'+$r+'/p/6/u').val()===auth.uid||root.child('rooms/'+$r+'/p/7/u').val()===auth.uid)",
+              ".validate": "$k.matches(/^[0-7]$/)&&newData.hasChildren(['f','x','z'])",
+              "f": {
+                ".validate": "newData.isNumber()&&newData.val()>=-7&&newData.val()<=7"
+              },
+              "x": {
+                ".validate": "newData.isNumber()&&newData.val()>=-30&&newData.val()<=30"
+              },
+              "z": {
+                ".validate": "newData.isNumber()&&newData.val()>=-30&&newData.val()<=30"
+              },
+              "$y": {
+                ".validate": false
+              }
+            }
+          }
+        },
+        "$o": {
+          ".validate": false
+        }
+      }
+    }
+  }
+}
