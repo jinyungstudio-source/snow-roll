@@ -9,6 +9,25 @@
         ".validate": "newData.isString()&&newData.val().length<2000"
       }
     },
+    "weekly": {
+      "$w": {
+        ".read": true,
+        ".indexOn": ["s"],
+        "$uid": {
+          ".write": "auth!=null&&auth.uid===$uid&&auth.token.firebase.sign_in_provider==='google.com'",
+          ".validate": "newData.hasChildren(['n','s'])",
+          "n": {
+            ".validate": "newData.isString()&&newData.val().length>=1&&newData.val().length<=10"
+          },
+          "s": {
+            ".validate": "newData.isNumber()&&newData.val()>=0&&newData.val()<=100000000"
+          },
+          "$x": {
+            ".validate": false
+          }
+        }
+      }
+    },
     "rooms": {
       "$r": {
         ".read": "auth!=null&&$r.matches(/^([A-HJKMNP-Z2-9]{5}|plaza([1-9]|1[0-2]))$/)",

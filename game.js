@@ -8,6 +8,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { createNet, newCode, cleanName, CODE_RE, READY as NET_READY, EXTRAP } from './net.js';
 import { createAccount, IN_APP } from './account.js';
 import { judge, loot } from './bump.js';
+import { weekId, addWeek } from './week.js';
 
 const $ = id => document.getElementById(id);
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1110,7 +1111,7 @@ hot?.snapshot?.(() => net.on ? {} : ({run, x:P.x, z:P.z, dayT}));
 
 function toast(txt){ const t = $('toast'); t.textContent = txt; t.classList.remove('show'); void t.offsetWidth; t.classList.add('show'); toastT = 1.7; }
 // 최고 기록에는 남에게서 뺏은 점수를 넣지 않는다
-function addScore(n){ save.total += n; run.score += n; save.best = Math.max(save.best, run.score - Math.max(0, run.loot || 0)); }
+function addScore(n){ save.total += n; save.week = addWeek(save.week, n, Date.now()); run.score += n; save.best = Math.max(save.best, run.score - Math.max(0, run.loot || 0)); }
 // 굴린 만큼 커지되, 클수록 천천히 큰다
 function grow(d){
   const was = P.rt; P.rt = Math.max(1, Math.min(RMAX, P.rt + d));
@@ -1143,7 +1144,7 @@ function togglePause(){
   paused = !paused; playing = !paused; releasePointers(); for (const k in keys) keys[k] = 0;
   if (paused){
     if (!net.on) rollG?.gain.setTargetAtTime(0, ac.currentTime, .03);
-    flush(true); recLine(); view(net.on ? 'room' : 'home'); setText($('lead'), '잠시 멈췄어요. 눈은 계속 내리고 있어요.');
+    Promise.resolve(flush(true)).then(showWeek); recLine(); view(net.on ? 'room' : 'home'); setText($('lead'), '잠시 멈췄어요. 눈은 계속 내리고 있어요.');
     document.body.classList.remove('playing'); $('veil').classList.remove('off'); $(net.on ? 'back' : 'go').focus();
   } else start();
 }
@@ -1154,7 +1155,7 @@ $('reset').onclick = () => {
   if (!resetArm){ resetArm = true; setText($('reset'), '한 번 더 누르면 기록이 모두 지워져요'); setTimeout(() => { resetArm = false; setText($('reset'), '기록 지우기'); }, 4000); return; }
   // 로그인한 채 지우면 계정 기록도 지운다
   save = Object.assign(blank(), {uid: save.uid, wiped: account?.uid() ? Date.now() : save.wiped || 0});
-  run = newRun(); respawn(0, 0, 0); persist(); account?.save(true);
+  run = newRun(); respawn(0, 0, 0); persist(); account?.dropWeek(); account?.save(true);
   resetArm = false; setText($('reset'), '기록 지우기'); recLine(); hud();
 };
 function respawn(x, z, yaw){
@@ -1167,7 +1168,7 @@ function place(x, z, yaw){
   camPos.set(x + Math.sin(yaw)*12, P.y + 5, z + Math.cos(yaw)*12); camLook.set(x, P.y + 1, z);
 }
 let visited = false;   // 방에 들어간 뒤로는 혼자 하던 자리를 덮어쓰지 않는다
-function flush(now){ if (!visited){ save.x = P.x; save.z = P.z; save.dayT = dayT; save.r = P.rt; save.run = Object.assign({}, run); } persist(); account?.save(now === true); }
+function flush(now){ if (!visited){ save.x = P.x; save.z = P.z; save.dayT = dayT; save.r = P.rt; save.run = Object.assign({}, run); } persist(); return account?.save(now === true); }
 setInterval(() => { if (playing) flush(); }, 3000);
 addEventListener('visibilitychange', () => { if (document.hidden){ flush(true); if (playing && !net.on) togglePause(); } });
 addEventListener('pagehide', () => flush(true));
@@ -1652,11 +1653,35 @@ function adopt(from, rec){
   }
   persist(); recLine(); hud(); whoLine();
 }
+// 이번 주 금·은·동과 지난주 1등
+async function showWeek(){
+  if (!account) return;
+  const w = weekId(Date.now());
+  try {
+    const [now, last] = await Promise.all([account.top(w, 3), account.top(w-1, 1)]);
+    const ol = $('podium'); ol.textContent = '';
+    now.forEach((r, i) => {
+      const li = document.createElement('li'), n = document.createElement('span'), s = document.createElement('em');
+      n.textContent = ['🥇', '🥈', '🥉'][i] + ' ' + r.n + (r.uid === account.uid() ? ' (나)' : ''); s.textContent = fmt(r.s) + '점';
+      if (r.uid === account.uid()) li.className = 'me';
+      li.append(n, s); ol.appendChild(li);
+    });
+    setText($('weekHint'), !now.length ? '아직 아무도 없어요. 첫 금메달에 도전해 보세요.' : account.uid() ? `내 순위 이름: ${nick()}` : '로그인하면 순위에 올라요.');
+    setText($('lastWeek'), last.length ? `지난주 🥇 ${last[0].n} · ${fmt(last[0].s)}점` : '');
+    $('week').hidden = false;
+  } catch(e) { $('week').hidden = true; }   // 순위를 못 읽으면 조용히 숨긴다
+}
+// 순위는 누구나 볼 수 있으므로 구글 계정 이름은 쓰지 않는다
+function nick(){
+  if (myName && myName !== '눈덩이') return myName;
+  if (!save.nick){ save.nick = iceName(); persist(); }
+  return save.nick;
+}
 function startAccount(){
   if (!NET_READY || embedded) return;
   account = createAccount({
-    read: () => save, adopt,
-    user(name){ who = name; setText($('login'), name === null ? '구글로 로그인' : '로그아웃'); $('login').disabled = false; acctLine(name === null ? '' : '계정 기록을 불러오는 중'); },
+    read: () => save, adopt, nick, saved: showWeek,
+    user(name){ who = name; setText($('login'), name === null ? '구글로 로그인' : '로그아웃'); $('login').disabled = false; acctLine(name === null ? '' : '계정 기록을 불러오는 중'); showWeek(); },
     failed(){ acctLine('계정 저장에 아직 닿지 않아요. 기록은 이 기기에 남아 있고, 다시 시도할게요.'); }
   });
   $('login').hidden = false;
