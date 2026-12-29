@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { createNet, newCode, cleanName, CODE_RE, READY as NET_READY, EXTRAP } from './net.js';
+import { createAccount, IN_APP } from './account.js';
 
 const $ = id => document.getElementById(id);
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1093,7 +1094,7 @@ const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), tp = new THRE
 const RMAX = 3.4, BIG = 1.6, GROW = .0035;
 const P = {x:save.x||0, z:save.z||0, y:0, vx:0, vz:0, vy:0, ground:true, air:0, r:Math.min(save.r||1, RMAX), rt:Math.min(save.r||1, RMAX), ice:0};
 const newRun = () => ({score:0, dist:0, since:0, bonus:0});
-let run = newRun(), dayNo = save.days || 0;
+let run = Object.assign(newRun(), save.run), dayNo = save.days || 0;
 // 부딪히지 않고 굴리면 오르고(250 m마다 +1, 최대 +2), 결정이나 희귀한 것이 더해 준다. 쿵 부딪히면 처음부터
 const mult = () => Math.min(5, 1 + Math.min(2, run.since/250) + run.bonus);
 const boost = v => { run.bonus = Math.min(2, run.bonus + v); };
@@ -1140,7 +1141,7 @@ function togglePause(){
   paused = !paused; playing = !paused; releasePointers(); for (const k in keys) keys[k] = 0;
   if (paused){
     if (!net.on) rollG?.gain.setTargetAtTime(0, ac.currentTime, .03);
-    flush(); recLine(); view(net.on ? 'room' : 'home'); setText($('lead'), '잠시 멈췄어요. 눈은 계속 내리고 있어요.');
+    flush(true); recLine(); view(net.on ? 'room' : 'home'); setText($('lead'), '잠시 멈췄어요. 눈은 계속 내리고 있어요.');
     document.body.classList.remove('playing'); $('veil').classList.remove('off'); $(net.on ? 'back' : 'go').focus();
   } else start();
 }
@@ -1149,8 +1150,9 @@ $('pause').onclick = () => { $('pause').blur(); togglePause(); };
 let resetArm = false;
 $('reset').onclick = () => {
   if (!resetArm){ resetArm = true; setText($('reset'), '한 번 더 누르면 기록이 모두 지워져요'); setTimeout(() => { resetArm = false; setText($('reset'), '기록 지우기'); }, 4000); return; }
-  save = blank(); persist();
-  run = newRun(); respawn(0, 0, 0);
+  // 로그인한 채 지우면 계정 기록도 지운다
+  save = Object.assign(blank(), {uid: save.uid, wiped: account?.uid() ? Date.now() : save.wiped || 0});
+  run = newRun(); respawn(0, 0, 0); persist(); account?.save(true);
   resetArm = false; setText($('reset'), '기록 지우기'); recLine(); hud();
 };
 function respawn(x, z, yaw){
@@ -1163,10 +1165,10 @@ function place(x, z, yaw){
   camPos.set(x + Math.sin(yaw)*12, P.y + 5, z + Math.cos(yaw)*12); camLook.set(x, P.y + 1, z);
 }
 let visited = false;   // 방에 들어간 뒤로는 혼자 하던 자리를 덮어쓰지 않는다
-function flush(){ if (!visited){ save.x = P.x; save.z = P.z; save.dayT = dayT; save.r = P.rt; } persist(); }
+function flush(now){ if (!visited){ save.x = P.x; save.z = P.z; save.dayT = dayT; save.r = P.rt; save.run = Object.assign({}, run); } persist(); account?.save(now === true); }
 setInterval(() => { if (playing) flush(); }, 3000);
-addEventListener('visibilitychange', () => { if (document.hidden){ flush(); if (playing && !net.on) togglePause(); } });
-addEventListener('pagehide', flush);
+addEventListener('visibilitychange', () => { if (document.hidden){ flush(true); if (playing && !net.on) togglePause(); } });
+addEventListener('pagehide', () => flush(true));
 
 /* ================= 같이 굴리기 ================= */
 const VIEW_R = 130;   // 작은 지도가 보여주는 반경(m)
@@ -1605,6 +1607,41 @@ function frameLoop(now){
   if (qTimer > 2.5){ qTimer = 0; if (ftAvg > 24 && qLevel < LEVELS.length-1){ qLevel++; applyQuality(); } }
 }
 
+/* ================= 계정 ================= */
+let account = null;
+const acctLine = txt => { setText($('acct'), txt); $('acct').hidden = !txt; };
+let who = null;
+const whoLine = () => acctLine(who === null ? '' : `${who ? who + ' · ' : ''}계정에 기록을 저장해요`);
+function adopt(from, rec){
+  if (from === 'local'){ Object.assign(save, rec); persist(); whoLine(); return; }
+  save = Object.assign(blank(), rec); dayNo = save.days || 0;
+  if (!visited){
+    run = Object.assign(newRun(), save.run); dayT = save.dayT; P.r = P.rt = Math.min(save.r || 1, RMAX);
+    place(save.x || 0, save.z || 0, 0);
+  }
+  persist(); recLine(); hud(); whoLine();
+}
+function startAccount(){
+  if (!NET_READY || embedded) return;
+  account = createAccount({
+    read: () => save, adopt,
+    user(name){ who = name; setText($('login'), name === null ? '구글로 로그인' : '로그아웃'); $('login').disabled = false; acctLine(name === null ? '' : '계정 기록을 불러오는 중'); },
+    failed(){ acctLine('계정 기록을 아직 못 불러왔어요. 다시 시도할게요.'); }
+  });
+  $('login').hidden = false;
+  $('login').onclick = async () => {
+    const b = $('login'); b.blur();
+    if (!account.uid() && IN_APP){ acctLine('이 앱 안에서는 구글 로그인이 막혀요. Chrome이나 Safari로 열어 주세요.'); return; }
+    b.disabled = true;
+    try { if (account.uid()){ flush(true); await account.signOut(); } else await account.signIn(); }
+    catch(e) {
+      const c = e && e.code;
+      if (c !== 'auth/popup-closed-by-user' && c !== 'auth/cancelled-popup-request') acctLine(c === 'auth/popup-blocked' ? '팝업이 막혔어요. 팝업을 허용하고 다시 눌러 주세요.' : c === 'auth/operation-not-allowed' || c === 'auth/unauthorized-domain' ? '로그인 설정이 아직 끝나지 않았어요.' : '로그인하지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.');
+    }
+    b.disabled = false;
+  };
+}
+
 /* ================= 시작 ================= */
 function boot(d){
   if (d && d.run){ run = Object.assign(newRun(), d.run); P.x = d.x ?? P.x; P.z = d.z ?? P.z; dayT = d.dayT ?? dayT; }
@@ -1619,5 +1656,6 @@ function boot(d){
   const c = location.hash.slice(1).toUpperCase();
   if (NET_READY && !embedded && CODE_RE.test(c)){ toRoomForm(`친구 방 ${c}에 초대받았어요. 이름을 적고 들어가세요.`); $('codeIn').value = c; $('together').classList.add('invited'); }
   requestAnimationFrame(t => { prev = t; frameLoop(t); });
+  startAccount();
 }
 if (hot?.ready) hot.ready(boot); else boot(hot?.data ?? {});

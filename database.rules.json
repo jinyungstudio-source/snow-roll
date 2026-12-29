@@ -2,6 +2,13 @@
   "rules": {
     ".read": false,
     ".write": false,
+    "saves": {
+      "$uid": {
+        ".read": "auth!=null&&auth.uid===$uid&&auth.token.firebase.sign_in_provider==='google.com'",
+        ".write": "auth!=null&&auth.uid===$uid&&auth.token.firebase.sign_in_provider==='google.com'",
+        ".validate": "newData.isString()&&newData.val().length<2000"
+      }
+    },
     "rooms": {
       "$r": {
         ".read": "auth!=null&&$r.matches(/^([A-HJKMNP-Z2-9]{5}|plaza([1-9]|1[0-2]))$/)",

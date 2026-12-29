@@ -3,7 +3,7 @@
 // rooms/<방>/w/<키>    부수거나 주운 것 (값은 쓰러진 방향)
 // rooms/<방>/e/<자리>  그 사람에게 보낸 충돌
 import { initializeApp } from 'firebase/app';
-import { initializeAuth, signInAnonymously, connectAuthEmulator, indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence } from 'firebase/auth';
+import { initializeAuth, signInAnonymously, connectAuthEmulator, indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence, browserPopupRedirectResolver } from 'firebase/auth';
 import { getDatabase, goOffline, goOnline, connectDatabaseEmulator, ref, child, get, set, push, remove, onValue, onChildAdded, onChildChanged, onChildRemoved, onDisconnect } from 'firebase/database';
 import { CONFIG } from './firebase-config.js';
 
@@ -24,10 +24,12 @@ let app, auth, db;
 function init(){
   if (app) return;
   app = initializeApp(cfg);
-  auth = initializeAuth(app, {persistence: EMU ? inMemoryPersistence : [indexedDBLocalPersistence, browserLocalPersistence]});
+  auth = initializeAuth(app, {persistence: EMU ? inMemoryPersistence : [indexedDBLocalPersistence, browserLocalPersistence], popupRedirectResolver: browserPopupRedirectResolver});
   db = getDatabase(app);
   if (EMU){ connectAuthEmulator(auth, 'http://localhost:9099', {disableWarnings:true}); connectDatabaseEmulator(db, 'localhost', 9000); }
 }
+
+export function firebase(){ init(); return {auth, db}; }
 
 // h: { status(s), roster(list), state(slot, arr), joined(near), bump(from, vx, vz), take(key, angle, live), mine(), near() 가장 가까운 사람까지 거리 }
 export function createNet(h){
@@ -64,7 +66,7 @@ export function createNet(h){
   async function attempt(g){
     clearTimeout(retryT); live = false; h.status('connecting');
     try {
-      init(); if (!auth.currentUser) await signInAnonymously(auth); uid = auth.currentUser.uid;
+      init(); await auth.authStateReady(); if (!auth.currentUser) await signInAnonymously(auth); uid = auth.currentUser.uid;
       const first = net.slot < 0; let got = null;
       for (let i=1; i<=(net.plaza && first ? PLAZAS : 1) && !got; i++){
         if (net.plaza && first) net.code = 'plaza' + i;
