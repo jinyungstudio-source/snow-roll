@@ -4,28 +4,194 @@
     ".write": false,
     "saves": {
       "$uid": {
-        ".read": "auth!=null&&auth.uid===$uid&&auth.token.firebase.sign_in_provider==='google.com'",
-        ".write": "auth!=null&&auth.uid===$uid&&auth.token.firebase.sign_in_provider==='google.com'",
+        ".read": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid",
+        ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid",
         ".validate": "newData.isString()&&newData.val().length<2000"
+      }
+    },
+    "names": {
+      ".read": "auth!=null&&query.orderByKey&&query.limitToFirst<=10",
+      "$k": {
+        ".read": true,
+        ".write": "(auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&(data.exists()?data.val()===auth.uid:true)&&(!newData.exists()||newData.val()===auth.uid))||(auth!=null&&root.child('admins/'+auth.uid).val()===true&&!newData.exists())",
+        ".validate": "newData.isString()&&!root.child('blocked/'+$k).exists()&&!$k.matches(/^(눈덩이|운영자|관리자|눈굴리기|admin|누군가|이름없음)$/)&&newData.parent().parent().child('profiles/'+auth.uid+'/n').val().toLowerCase().replace(' ','')===$k"
+      }
+    },
+    "profiles": {
+      "$uid": {
+        ".read": "auth!=null",
+        ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid",
+        "n": {
+          ".write": "auth!=null&&root.child('admins/'+auth.uid).val()===true&&!newData.exists()",
+          ".validate": "newData.isString()&&newData.val().length>=2&&newData.val().length<=10&&newData.val().matches(/^[가-힣A-Za-z0-9]+( [가-힣A-Za-z0-9]+)*$/)&&newData.parent().parent().parent().child('names/'+newData.val().toLowerCase().replace(' ','')).val()===$uid&&(!data.exists()||data.val().toLowerCase().replace(' ','')===newData.val().toLowerCase().replace(' ','')||newData.parent().parent().parent().child('names/'+data.val().toLowerCase().replace(' ','')).val()!==$uid)"
+        },
+        "c": {
+          ".validate": "newData.isNumber()&&newData.val()>=0&&newData.val()<=1000000000000"
+        },
+        "b": {
+          ".validate": "newData.isNumber()&&newData.val()>=0&&newData.val()<=10000000000"
+        },
+        "t": {
+          ".validate": "newData.val()===now"
+        },
+        "$x": {
+          ".validate": false
+        }
       }
     },
     "weekly": {
       "$w": {
         ".read": true,
-        ".indexOn": ["s"],
+        ".indexOn": [
+          "s"
+        ],
         "$uid": {
-          ".write": "auth!=null&&auth.uid===$uid&&auth.token.firebase.sign_in_provider==='google.com'",
-          ".validate": "newData.hasChildren(['n','s'])",
+          ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid&&$w==='w'+((now+291600000-((now+291600000)%604800000))/604800000)",
+          ".validate": "newData.hasChildren(['n','s','t'])||(newData.hasChildren(['s','t'])&&data.child('n').exists())",
           "n": {
-            ".validate": "newData.isString()&&newData.val().length>=1&&newData.val().length<=10"
+            ".write": "auth!=null&&root.child('admins/'+auth.uid).val()===true&&!newData.exists()",
+            ".validate": "newData.val()===newData.parent().parent().parent().parent().child('profiles/'+$uid+'/n').val()"
           },
           "s": {
-            ".validate": "newData.isNumber()&&newData.val()>=0&&newData.val()<=100000000"
+            ".validate": "newData.isNumber()&&newData.val()>=0&&(data.exists()?newData.val()-data.val()<=20000+(now-data.parent().child('t').val())*0.2:newData.val()<=20000+((now+291600000)%604800000)*0.2)"
+          },
+          "t": {
+            ".validate": "newData.val()===now"
           },
           "$x": {
             ".validate": false
           }
         }
+      }
+    },
+    "awards": {
+      "$w": {
+        ".read": true,
+        ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&newData.exists()&&$w!=='w'+((now+291600000-((now+291600000)%604800000))/604800000)&&(newData.child('a/s').isNumber()?newData.child('a/s').val():0)+(newData.child('b/s').isNumber()?newData.child('b/s').val():0)+(newData.child('c/s').isNumber()?newData.child('c/s').val():0)>(data.child('a/s').isNumber()?data.child('a/s').val():0)+(data.child('b/s').isNumber()?data.child('b/s').val():0)+(data.child('c/s').isNumber()?data.child('c/s').val():0)",
+        ".validate": "newData.child('a').exists()&&(!newData.child('b').exists()||(newData.child('b/s').val()<=newData.child('a/s').val()&&newData.child('b/u').val()!==newData.child('a/u').val()))&&(!newData.child('c').exists()||(newData.child('b').exists()&&newData.child('c/s').val()<=newData.child('b/s').val()&&newData.child('c/u').val()!==newData.child('a/u').val()&&newData.child('c/u').val()!==newData.child('b/u').val()))",
+        "a": {
+          ".validate": "newData.hasChildren(['u','s'])",
+          "u": {
+            ".validate": "newData.isString()"
+          },
+          "s": {
+            ".validate": "newData.parent().child('u').isString()&&newData.isNumber()&&newData.val()>0&&newData.val()===root.child('weekly/'+$w+'/'+newData.parent().child('u').val()+'/s').val()"
+          },
+          "$x": {
+            ".validate": false
+          }
+        },
+        "b": {
+          ".validate": "newData.hasChildren(['u','s'])",
+          "u": {
+            ".validate": "newData.isString()"
+          },
+          "s": {
+            ".validate": "newData.parent().child('u').isString()&&newData.isNumber()&&newData.val()>0&&newData.val()===root.child('weekly/'+$w+'/'+newData.parent().child('u').val()+'/s').val()"
+          },
+          "$x": {
+            ".validate": false
+          }
+        },
+        "c": {
+          ".validate": "newData.hasChildren(['u','s'])",
+          "u": {
+            ".validate": "newData.isString()"
+          },
+          "s": {
+            ".validate": "newData.parent().child('u').isString()&&newData.isNumber()&&newData.val()>0&&newData.val()===root.child('weekly/'+$w+'/'+newData.parent().child('u').val()+'/s').val()"
+          },
+          "$x": {
+            ".validate": false
+          }
+        },
+        "$x": {
+          ".validate": false
+        }
+      }
+    },
+    "medals": {
+      "$uid": {
+        ".read": "auth!=null",
+        ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid&&!newData.exists()",
+        "$w": {
+          ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&(newData.exists()||(newData.parent().parent().parent().child('awards/'+$w).child('a/u').val()!==$uid&&newData.parent().parent().parent().child('awards/'+$w).child('b/u').val()!==$uid&&newData.parent().parent().parent().child('awards/'+$w).child('c/u').val()!==$uid))",
+          ".validate": "(newData.val()===1&&newData.parent().parent().parent().child('awards/'+$w).child('a/u').val()===$uid)||(newData.val()===2&&newData.parent().parent().parent().child('awards/'+$w).child('b/u').val()===$uid)||(newData.val()===3&&newData.parent().parent().parent().child('awards/'+$w).child('c/u').val()===$uid)"
+        }
+      }
+    },
+    "presence": {
+      "$uid": {
+        ".read": "auth!=null&&(auth.uid===$uid||root.child('friends/'+$uid+'/'+auth.uid).exists())",
+        ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid",
+        ".validate": "newData.hasChildren(['o','t'])",
+        "o": {
+          ".validate": "newData.isBoolean()"
+        },
+        "t": {
+          ".validate": "newData.val()===now"
+        },
+        "r": {
+          ".validate": "newData.isString()&&newData.val().matches(/^([A-HJKMNP-Z2-9]{5}|plaza([1-9]|1[0-2]))$/)"
+        },
+        "$x": {
+          ".validate": false
+        }
+      }
+    },
+    "friends": {
+      "$uid": {
+        ".read": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid",
+        ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid&&!newData.exists()",
+        "$f": {
+          ".read": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$f",
+          ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&(auth.uid===$uid||(auth.uid===$f&&!newData.exists()))",
+          ".validate": "newData.val()===now&&$f!==$uid&&root.child('profiles/'+$f).exists()"
+        }
+      }
+    },
+    "asks": {
+      "$uid": {
+        ".read": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid",
+        ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid&&!newData.exists()",
+        "$f": {
+          ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&((auth.uid===$f&&(!newData.exists()||newData.parent().parent().parent().child('friends/'+$f+'/'+$uid).exists()))||(auth.uid===$uid&&!newData.exists()))",
+          ".validate": "newData.val()===now&&$f!==$uid&&root.child('profiles/'+$uid).exists()"
+        }
+      }
+    },
+    "reports": {
+      ".read": "auth!=null&&root.child('admins/'+auth.uid).val()===true",
+      "$uid": {
+        ".write": "auth!=null&&root.child('admins/'+auth.uid).val()===true&&!newData.exists()",
+        "$by": {
+          ".write": "auth!=null&&auth.uid===$by&&auth.uid!==$uid&&newData.exists()&&(!data.exists()||now-data.child('t').val()>86400000)",
+          ".validate": "newData.hasChildren(['n','r','t'])&&$uid.length<=128",
+          "n": {
+            ".validate": "newData.isString()&&newData.val().length>=1&&newData.val().length<=10"
+          },
+          "r": {
+            ".validate": "newData.isNumber()&&newData.val()>=1&&newData.val()<=4"
+          },
+          "t": {
+            ".validate": "newData.val()===now"
+          },
+          "$x": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "blocked": {
+      "$k": {
+        ".read": "auth!=null",
+        ".write": "auth!=null&&root.child('admins/'+auth.uid).val()===true",
+        ".validate": "newData.val()===true"
+      }
+    },
+    "admins": {
+      "$uid": {
+        ".read": "auth!=null&&auth.uid===$uid"
       }
     },
     "rooms": {
@@ -39,7 +205,7 @@
               ".validate": "newData.val()===auth.uid"
             },
             "n": {
-              ".validate": "newData.isString()&&newData.val().length>=1&&newData.val().length<=10"
+              ".validate": "newData.isString()&&newData.val().length>=1&&newData.val().length<=10&&newData.val().matches(/^[가-힣A-Za-z0-9]+( [가-힣A-Za-z0-9]+)*$/)&&!root.child('blocked/'+newData.val().toLowerCase().replace(' ','')).exists()&&(!root.child('names/'+newData.val().toLowerCase().replace(' ','')).exists()||root.child('names/'+newData.val().toLowerCase().replace(' ','')).val()===auth.uid)"
             },
             "s": {
               ".validate": "newData.isString()&&newData.val().length<120&&newData.val().matches(/^[-0-9.,]+$/)"
@@ -73,7 +239,7 @@
                 ".validate": "newData.isNumber()&&newData.val()>=-30&&newData.val()<=30"
               },
               "p": {
-                ".validate": "newData.isNumber()&&newData.val()>=-10000000&&newData.val()<=10000000"
+                ".validate": "newData.isNumber()&&newData.val()>=-1000&&newData.val()<=1000"
               },
               "$y": {
                 ".validate": false

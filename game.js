@@ -5,10 +5,10 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { createNet, newCode, cleanName, CODE_RE, READY as NET_READY, EXTRAP } from './net.js';
-import { createAccount, IN_APP } from './account.js';
+import { newCode, cleanName, nameKey, nameError, isBad, rest, CODE_RE, READY as NET_READY, EXTRAP } from './shared.js';
 import { judge, loot } from './bump.js';
-import { weekId, addWeek } from './week.js';
+import { weekId, addWeek, weekScore } from './week.js';
+import { createSocial } from './social.js';
 
 const $ = id => document.getElementById(id);
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -20,7 +20,11 @@ const setText = (el, s) => { if (el._t !== s){ el._t = s; el.textContent = s; } 
 const KEY = 'snowroll.v1';
 const blank = () => ({total:0, totalDist:0, best:0, crystals:0, snowmen:0, x:0, z:0, dayT:.08, r:1, trees:0, days:0, found:{}});
 let save = blank();
-try { Object.assign(save, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch(e) {}
+let offset = 0; const clock = () => Date.now() + offset;   // 서버 시각을 알게 되면 맞춘다
+// 점수는 어디서 굴리든 "이번 주 점수" 하나다. 예전 기록의 화면 점수는 이번 주 점수로 옮긴다
+function upgrade(o){ const r = o.run && o.run.score; if (r > 0) o.week = {w:weekId(clock()), s:Math.max(r, weekScore(o.week, clock()))}; if (o.run) delete o.run.score; return o; }
+try { Object.assign(save, upgrade(JSON.parse(localStorage.getItem(KEY) || '{}'))); } catch(e) {}
+const score = () => weekScore(save.week, clock());
 const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch(e) {} };
 
 /* ================= 노이즈 ================= */
@@ -99,8 +103,9 @@ function nearFeature(x, z, pad){
   }
   return false;
 }
+let lastB = 0;   // 방금 계산한 자리의 분지 값
 function rawHeight(x, z){
-  const b = basin(x, z), mt = mount(x, z);
+  const b = lastB = basin(x, z), mt = mount(x, z);
   let h = (vnoise(x*.011, z*.011)-.5)*18 + (vnoise(x*.043+31, z*.043-17)-.5)*4 + (vnoise(x*.16, z*.16)-.5)*.45;
   const m = hills(x, z);
   if (m > 0) h += m*((vnoise(x*.03+4.4, z*.03+8.8)-.35)*19);
@@ -153,6 +158,7 @@ const DOT = dotTex();
 
 /* ================= 렌더러 ================= */
 const renderer = new THREE.WebGLRenderer({antialias:false, powerPreference:'high-performance'});
+renderer.debug.checkShaderErrors = false;   // 셰이더 검사를 기다리지 않아 더 빨리 뜬다
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -249,7 +255,7 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(2000, 48, 24), new THREE.Sha
     gl_FragColor=vec4(c,1.);
   }`
 }));
-sky.frustumCulled = false; scene.add(sky);
+sky.frustumCulled = false; sky.renderOrder = 9; scene.add(sky);   // 가려지는 하늘을 계산하지 않게 마지막에 그린다
 
 // 먼 산
 const mtnMats = [];
@@ -274,7 +280,7 @@ function mountainRing(radius, base, amp, seed, haze){
     vec3 c=mix(hor,lit*(.92+.08*r),(1.-haze)*(.35+.65*smoothstep(.15,1.,vk)));gl_FragColor=vec4(c,1.);}`
   });
   mtnMats.push(m);
-  const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; return mesh;
+  const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; mesh.renderOrder = 8; return mesh;
 }
 const mountains = new THREE.Group();
 mountains.add(mountainRing(1500, 60, 260, 3, .55), mountainRing(1100, 25, 160, 9, .3));
@@ -369,16 +375,27 @@ const snowMat = new THREE.MeshStandardMaterial({color:0xf4f7fd, roughness:.88, n
 const TILE = 64, SEG = 48, TR = 3, NV = SEG+1;
 const tileIndex = [];
 for (let j=0; j<SEG; j++) for (let i=0; i<SEG; i++){ const a = j*NV+i, b = a+1, c = a+NV, d = c+1; tileIndex.push(a, c, b, b, c, d); }
-const hgrid = new Float32Array((NV+2)*(NV+2));
+const hgrid = new Float32Array((NV+2)*(NV+2)), bgrid = new Float32Array((NV+2)*(NV+2));
 const tiles = new Map(), tilePool = [], tileQueue = [];
+const now = () => performance.now();
+// 타일 하나를 여러 프레임에 나눠 계산한다. 다 되면 true
+let job = null;
+function tileRows(until){
+  const st = TILE/SEG, W = NV+2;
+  while (job.j < W){
+    const z = job.tz*TILE + (job.j-1)*st, r = job.j++*W;
+    for (let i=0; i<W; i++){ hgrid[r+i] = height(job.tx*TILE + (i-1)*st, z); bgrid[r+i] = lastB; }
+    if (now() > until) break;
+  }
+  return job.j >= W;
+}
 function fillTile(mesh, tx, tz){
   const g = mesh.geometry, p = g.attributes.position.array, n = g.attributes.normal.array, uv = g.attributes.uv.array, B = g.attributes.aB.array;
   const st = TILE/SEG, W = NV+2;
-  for (let j=0; j<W; j++) for (let i=0; i<W; i++) hgrid[j*W+i] = height(tx*TILE+(i-1)*st, tz*TILE+(j-1)*st);
   for (let j=0; j<NV; j++) for (let i=0; i<NV; i++){
     const k = j*NV+i, lx = i/SEG*TILE, lz = j/SEG*TILE, wx = tx*TILE+lx, wz = tz*TILE+lz;
     const q0 = (j+1)*W+i+1, h = hgrid[q0], hx = (hgrid[q0+1]-hgrid[q0-1])/(2*st), hz = (hgrid[q0+W]-hgrid[q0-W])/(2*st);
-    B[k*3] = basin(wx, wz); B[k*3+1] = rampAt(wx, wz); B[k*3+2] = 0;
+    B[k*3] = bgrid[q0]; B[k*3+1] = rampAt(wx, wz); B[k*3+2] = 0;
     const l = Math.hypot(hx, 1, hz);
     p[k*3] = lx; p[k*3+1] = h; p[k*3+2] = lz;
     n[k*3] = -hx/l; n[k*3+1] = 1/l; n[k*3+2] = -hz/l;
@@ -397,21 +414,25 @@ function newTileMesh(){
   g.setIndex(tileIndex);
   const m = new THREE.Mesh(g, groundMat); m.receiveShadow = true; scene.add(m); return m;
 }
+let tileC = '';
 function updateTiles(px, pz, all){
-  const cx = Math.floor(px/TILE), cz = Math.floor(pz/TILE);
-  for (const [k, m] of tiles){
-    const [tx, tz] = k.split(',').map(Number);
-    if (Math.abs(tx-cx) > TR+1 || Math.abs(tz-cz) > TR+1){ m.visible = false; tilePool.push(m); tiles.delete(k); }
+  const cx = Math.floor(px/TILE), cz = Math.floor(pz/TILE), at = cx+','+cz;
+  if (at !== tileC || all){
+    tileC = at;
+    for (const [k, m] of tiles){
+      const [tx, tz] = k.split(',').map(Number);
+      if (Math.abs(tx-cx) > TR+1 || Math.abs(tz-cz) > TR+1){ m.visible = false; tilePool.push(m); tiles.delete(k); }
+    }
+    tileQueue.length = 0; job = null;
+    for (let dz=-TR; dz<=TR; dz++) for (let dx=-TR; dx<=TR; dx++) if (!tiles.has((cx+dx)+','+(cz+dz))) tileQueue.push([cx+dx, cz+dz, dx*dx+dz*dz]);
+    tileQueue.sort((a, b) => a[2]-b[2]);
   }
-  tileQueue.length = 0;
-  for (let dz=-TR; dz<=TR; dz++) for (let dx=-TR; dx<=TR; dx++){
-    const k = (cx+dx)+','+(cz+dz); if (!tiles.has(k)) tileQueue.push([cx+dx, cz+dz, dx*dx+dz*dz]);
-  }
-  tileQueue.sort((a, b) => a[2]-b[2]);
-  let budget = all ? 999 : 1;
-  while (budget-- > 0 && tileQueue.length){
-    const [tx, tz] = tileQueue.shift(), m = tilePool.pop() || newTileMesh();
-    fillTile(m, tx, tz); tiles.set(tx+','+tz, m);
+  const until = all ? Infinity : now() + 2;
+  while (tileQueue.length){
+    const [tx, tz] = tileQueue[0]; if (!job) job = {tx, tz, j:0};
+    if (!tileRows(until)) return;
+    const m = tilePool.pop() || newTileMesh(); fillTile(m, tx, tz); tiles.set(tx+','+tz, m); tileQueue.shift(); job = null;
+    if (!all) return;
   }
 }
 
@@ -455,7 +476,7 @@ function lumpySphere(r, ws, hs, amt){
 const SNOWC = [.86,.89,.96];
 
 /* ================= 나무 ================= */
-function pine(seed, H, W, green){
+function pine(seed, H, W, green, lo){
   let sd = seed*97; const rnd = () => hash2(sd++, 811);
   const parts = [], tips = green.map((v, i) => v*[2.6, 2.3, 2.1][i]);
   const trunk = new THREE.CylinderGeometry(.03, .24, H*.97, 7, 4); trunk.translate(0, H*.47 - .5, 0);
@@ -470,13 +491,18 @@ function pine(seed, H, W, green){
       const a = a0 + b/n*Math.PI*2 + (rnd()-.5)*.35, l = len*(.8 + rnd()*.32), ca = Math.cos(a), sa = Math.sin(a), droop = l*(.3 + rnd()*.16), load = .55 + rnd()*.45, w0 = Math.min(.62, l*.36) + .05;
       const pos = [], col = [], idx = [];
       for (let i=0; i<=NS; i++){
+        const keep = !lo || i%2 === 0, ring = i/2*3;
         const t = i/NS, d = t*l, cy = y + .12*Math.sin(t*2.2) - droop*Math.pow(t, 1.7), w = w0*(i === NS ? .1 : Math.pow(Math.sin(Math.PI*Math.min(.97, .2+t*.72)), .8))*(i%2 ? 1.14 : .9), th = w*.5;
         for (let k=0; k<NR; k++){
           const q = k/NR*Math.PI*2, side = Math.cos(q)*w, up = Math.sin(q), top = up > .3;
           const lift = top ? th*(.55 + load*.75) : up < -.3 ? -th*.55 : -th*.3;
-          pos.push(ca*d - sa*side, cy + lift, sa*d + ca*side);
           const c = top ? mix3(tips, SNOWC, cl01(load*1.7 - t*t*1.25 + (rnd()-.5)*.3)) : up < -.3 ? green.map(v => v*.7) : mix3(tips, SNOWC, rnd()*.07);
-          col.push(c[0], c[1], c[2]);
+          if (lo){
+            if (!keep || k%2) continue; const wide = side*1.25; pos.push(ca*d - sa*wide, cy + lift, sa*d + ca*wide); col.push(c[0], c[1], c[2]);
+            if (i < NS){ const p = ring + k/2, q2 = ring + (k/2+1)%3; idx.push(p, p+3, q2, q2, p+3, q2+3); }
+            continue;
+          }
+          pos.push(ca*d - sa*side, cy + lift, sa*d + ca*side); col.push(c[0], c[1], c[2]);
           if (i < NS){ const p = i*NR+k, q2 = i*NR+(k+1)%NR; idx.push(p, p+NR, q2, q2, p+NR, q2+NR); }
         }
       }
@@ -514,18 +540,20 @@ transformed.x+=sw*.0025*transformed.y*transformed.y;transformed.z+=sw*.0015*tran
 treeMat.customProgramCacheKey = () => 'tree-v4';
 const TREE_MAX = 700;
 // 상고대 핀 자작나무
-function birch(seed, berry){
+function birch(seed, berry, lo){
   let sd = seed; const rnd = () => hash2(sd++, 4711);
   const parts = [], up = new THREE.Vector3(0, 1, 0), Q = new THREE.Quaternion();
-  const trunk = new THREE.CylinderGeometry(.07, .2, 7, 12, 60, true); trunk.translate(0, 3.2, 0);
+  const trunk = new THREE.CylinderGeometry(.07, .2, 7, lo ? 6 : 12, lo ? 24 : 60, true); trunk.translate(0, 3.2, 0);
   { const p = trunk.attributes.position; for (let i=0; i<p.count; i++){ const y = p.getY(i); p.setX(i, p.getX(i) + Math.sin(y*.55)*.16); } trunk.computeVertexNormals(); }
   parts.push(colorize(trunk, (x, y, z) => { const a = Math.atan2(z, x); return vnoise(a*1.4+9, y*7) > .72 || vnoise(a*.9, y*2.3+40) > .84 ? [.035,.03,.03] : mix3([.62,.6,.58], SNOWC, vnoise(x*4, y*2)); }));
+  let nth = 0;
   const twig = (o, d, len, r, lv) => {
-    const g = new THREE.CylinderGeometry(r*.45, r, len, lv > 1 ? 3 : 5, 1, true); g.translate(0, len/2, 0);
+    if (lo && lv > 1 && nth++%2) return;
+    const g = new THREE.CylinderGeometry(r*.45, r, len, lo || lv > 1 ? 3 : 5, 1, true); g.translate(0, len/2, 0);
     g.applyQuaternion(Q.setFromUnitVectors(up, d)); g.translate(o.x, o.y, o.z);
     parts.push(colorize(g, (x, y, z, ny) => lv === 0 ? mix3([.16,.13,.12], SNOWC, cl01(ny*1.6+.35)) : mix3([.5,.56,.68], SNOWC, cl01(ny+.6))));
     if (berry && lv === 1 && rnd() < .55) for (let i=0; i<4; i++){
-      const b = new THREE.SphereGeometry(.085, 6, 5); b.translate(o.x + d.x*len + (rnd()-.5)*.2, o.y + d.y*len - rnd()*.2, o.z + d.z*len + (rnd()-.5)*.2);
+      const b = new THREE.SphereGeometry(.085, lo ? 4 : 6, lo ? 3 : 5); b.translate(o.x + d.x*len + (rnd()-.5)*.2, o.y + d.y*len - rnd()*.2, o.z + d.z*len + (rnd()-.5)*.2);
       parts.push(colorize(b, (x, y, z, ny) => ny > .75 ? SNOWC : [.62,.02,.02]));
     }
     if (lv >= 2) return;
@@ -542,7 +570,9 @@ function birch(seed, berry){
   }
   return merge(parts);
 }
-const treeGeos = [pine(1, 7.4, 2.25, [.014,.062,.040]), pine(2, 5.6, 2.1, [.020,.070,.040]), pine(3, 8.8, 2.35, [.010,.052,.042]), birch(7), birch(91, true)];
+const trees = lo => [pine(1, 7.4, 2.25, [.014,.062,.040], lo), pine(2, 5.6, 2.1, [.020,.070,.040], lo), pine(3, 8.8, 2.35, [.010,.052,.042], lo), birch(7, false, lo), birch(91, true, lo)];
+const KINDS = 5, treeGeos = trees(false).concat(trees(true));   // 앞의 다섯은 가까이, 뒤의 다섯은 멀리
+let treeFar = 45;
 const treeMeshes = treeGeos.map(g => {
   const m = new THREE.InstancedMesh(g, treeMat, TREE_MAX); m.castShadow = m.receiveShadow = true; scene.add(m); return m;
 });
@@ -857,10 +887,42 @@ function nearCabin(gx, gz){ for (let a=-2; a<=2; a++) for (let b=-2; b<=2; b++) 
 function setInst(mesh, i, x, y, z, ry, s, rx, rz){
   dummy.position.set(x, y, z); dummy.rotation.set(rx||0, ry, rz||0); dummy.scale.setScalar(s); dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix);
 }
+// 칸마다 무엇이 있는지는 늘 같으므로 한 번 계산하면 기억해 둔다
+const cellMem = new Map();
+function cellAt(gx, gz){
+  const k = gx*100003 + gz; let c = cellMem.get(k);
+  if (c === undefined){ if (cellMem.size > 9000) cellMem.clear(); c = makeCell(gx, gz); cellMem.set(k, c); }
+  return c;
+}
+function makeCell(gx, gz){
+  const r = hash2(gx, gz), key = gx+','+gz, x = (gx + .15 + .7*hash2(gx+11, gz-7))*CELL, z = (gz + .15 + .7*hash2(gx-5, gz+19))*CELL;
+  if (x*x + z*z < 170) return null;
+  if (isCabin(gx, gz)){ const a = (gx+.5)*CELL, b = (gz+.5)*CELL; return {t:'cabin', x:a, z:b, y:height(a, b) - .1, ry:(hash2(gx, gz+3)-.5)*.8}; }
+  if (villageDist(x, z) < 31 || nearCabin(gx, gz) || nearFeature(x, z, 0)) return null;
+  const bs = basin(x, z), rare = hash2(gx*13+5, gz*7-3);
+  if (rare < .0013 && bs < .5) return {t:'gift', v:rare < .00065 ? 0 : 1, key, x, z, y:height(x, z) - .08, ry:hash2(gx, gz-9)*6.3};
+  if (rare > .9993 && bs < .5) return {t:'star', key, x, z, y:height(x, z) + 1.5};
+  if (bs > .9) return bs >= ICE && r > .955 ? {t:'crystal', key, x, z, y:height(x, z) + 1.45} : null;
+  const bio = biome(x, z), isB = bio > .62, isR = bio < .33, mt = mount(x, z);
+  let forest = .05 + .45*vnoise(gx*.12+50, gz*.12-20);
+  if (hills(x, z) > .4) forest *= .3; else if (isB) forest = Math.max(.2, forest*.85);
+  forest *= 1 - sstep(.25, .7, mt)*.96;
+  if (r < forest){
+    const v = isB && hash2(gx-8, gz-1) < .88 ? 3 : isR && hash2(gx-8, gz-1) < .5 ? 4 : Math.floor(hash2(gx-3, gz+5)*3);
+    return {t:'tree', key, v, x, z, y:height(x, z) - .3, ry:hash2(gx+1, gz)*6.3, s:.7 + hash2(gx+9, gz+2)*.9, rx:(hash2(gx, gz+1)-.5)*.06, rz:(hash2(gx+2, gz)-.5)*.06, lit:v === 0 && hash2(gx+77, gz-31) < .012};
+  }
+  if (r < forest + .035){ const s = .6 + hash2(gx+7, gz+7)*1.1; return {t:'rock', x, z, y:height(x, z) - .15*s, ry:hash2(gx, gz-9)*6.3, s}; }
+  if (r > .955) return {t:'crystal', key, x, z, y:height(x, z) + 1.45};
+  if (r > .942){
+    const q = hash2(gx+61, gz+23), giant = q > .965;
+    return {t:'snowman', key, x, z, y:height(x, z) - .1, ry:(hash2(gx+4, gz)-.5)*1.2, s:giant ? 2.6 : .9 + hash2(gx, gz+8)*.3, gold:q < .035, giant};
+  }
+  return null;
+}
 function rebuildWorld(px, pz){
   const cx = Math.floor(px/CELL), cz = Math.floor(pz/CELL), id = cx+','+cz;
   if (id === lastCell && !worldDirty) return; lastCell = id; worldDirty = false;
-  const tc = [0,0,0,0,0]; let fc = 0, rc = 0, sc = 0, cc = 0, kc = 0;
+  const tc = treeMeshes.map(() => 0); let fc = 0, rc = 0, sc = 0, cc = 0, kc = 0;
   obstacles.length = 0; crystals.length = 0; fallen.length = 0;
   const gc = [0, 0]; let lc = 0;
   // 가까운 마을
@@ -897,55 +959,33 @@ function rebuildWorld(px, pz){
   }
   for (let dz=-RAD; dz<=RAD; dz++) for (let dx=-RAD; dx<=RAD; dx++){
     if (dx*dx + dz*dz > RAD*RAD) continue;
-    const gx = cx+dx, gz = cz+dz, r = hash2(gx, gz), key = gx+','+gz;
-    const ox = (gx + .15 + .7*hash2(gx+11, gz-7))*CELL, oz = (gz + .15 + .7*hash2(gx-5, gz+19))*CELL;
-    if (ox*ox + oz*oz < 170) continue;
-    if (isCabin(gx, gz)){
+    const c = cellAt(cx+dx, cz+dz); if (!c || c.key && taken.has(c.key)) continue;
+    const {x, z, y, ry, s, v, key} = c;
+    if (c.t === 'tree'){
+      const tm = Math.hypot(x-px, z-pz) > treeFar ? v + KINDS : v; if (tc[tm] >= TREE_MAX) continue;
+      setInst(treeMeshes[tm], tc[tm]++, x, y, z, ry, s, c.rx, c.rz);
+      const lit = c.lit && lc < 8; if (lit) setInst(litMesh, lc++, x, y, z, ry, s, c.rx, c.rz);
+      obstacles.push({lit, x, z, r:(v >= 3 ? .4 : .9)*s, h:99, kind:'tree', key, v, s, ry});
+    } else if (c.t === 'rock'){
+      if (rc >= ROCK_MAX) continue;
+      setInst(rocks, rc++, x, y, z, ry, s); obstacles.push({x, z, r:.8*s, h:.55*s, kind:'rock'});
+    } else if (c.t === 'crystal'){
+      if (cc < CR_MAX) crystals.push({key, x, z, y, i:cc++});
+    } else if (c.t === 'snowman'){
+      if (sc >= SM_MAX) continue;
+      snowmanMesh.setColorAt(sc, c.gold ? SM_GOLD : WHITEC); setInst(snowmanMesh, sc++, x, y, z, ry, s);
+      obstacles.push({x, z, r:c.giant ? 2.4 : .95, h:99, kind:'snowman', key, gold:c.gold, giant:c.giant});
+    } else if (c.t === 'cabin'){
       if (kc >= CAB_MAX) continue;
-      const x = (gx+.5)*CELL, z = (gz+.5)*CELL, y = height(x, z) - .1, ry = (hash2(gx, gz+3)-.5)*.8;
       setInst(cabinMesh, kc, x, y, z, ry, 1); setInst(winMesh, kc, x, y, z, ry, 1);
       setInst(glowMesh, kc, x, y + .12, z + 1.5, ry, 1);
       const cs = Math.cos(ry), sn = Math.sin(ry);
       smokeU.uO.value[kc].set(x + 1.6*cs - .9*sn, y + 4.7, z - 1.6*sn - .9*cs, 1);
-      obstacles.push({x, z, r:3.3, h:99, kind:'cabin'}); kc++; continue;
-    }
-    if (villageDist(ox, oz) < 31 || nearCabin(gx, gz) || nearFeature(ox, oz, 0)) continue;
-    const bs = basin(ox, oz), rare = hash2(gx*13+5, gz*7-3);
-    if (rare < .0013 && bs < .5){
-      const v = rare < .00065 ? 0 : 1; if (gc[v] >= GIFT_MAX || taken.has(key)) continue;
-      setInst(giftMeshes[v], gc[v]++, ox, height(ox, oz) - .08, oz, hash2(gx, gz-9)*6.3, 1); obstacles.push({x:ox, z:oz, r:.7, h:1.3, kind:'gift', key}); continue;
-    }
-    if (rare > .9993 && bs < .5){ if (fallen.length < 4 && !taken.has(key)) fallen.push({key, x:ox, z:oz, y:height(ox, oz) + 1.5}); continue; }
-    if (bs > .9){
-      if (bs < ICE || taken.has(key)) continue;
-      if (r > .955 && cc < CR_MAX) crystals.push({key, x:ox, z:oz, y:height(ox, oz) + 1.45, i:cc++});
-      continue;
-    }
-    const bio = biome(ox, oz), isB = bio > .62, isR = bio < .33, mt = mount(ox, oz);
-    let forest = .05 + .45*vnoise(gx*.12+50, gz*.12-20);
-    if (hills(ox, oz) > .4) forest *= .3; else if (isB) forest = Math.max(.2, forest*.85);
-    forest *= 1 - sstep(.25, .7, mt)*.96;
-    if (r < forest){
-      const v = isB && hash2(gx-8, gz-1) < .88 ? 3 : isR && hash2(gx-8, gz-1) < .5 ? 4 : Math.floor(hash2(gx-3, gz+5)*3), s = .7 + hash2(gx+9, gz+2)*.9;
-      if (tc[v] >= TREE_MAX || taken.has(key)) continue;
-      setInst(treeMeshes[v], tc[v]++, ox, height(ox, oz) - .3, oz, hash2(gx+1, gz)*6.3, s, (hash2(gx, gz+1)-.5)*.06, (hash2(gx+2, gz)-.5)*.06);
-      const lit = v === 0 && lc < 8 && hash2(gx+77, gz-31) < .012;
-      if (lit) setInst(litMesh, lc++, ox, height(ox, oz) - .3, oz, hash2(gx+1, gz)*6.3, s, (hash2(gx, gz+1)-.5)*.06, (hash2(gx+2, gz)-.5)*.06);
-      obstacles.push({lit, x:ox, z:oz, r:(v >= 3 ? .4 : .9)*s, h:99, kind:'tree', key, v, s, ry:hash2(gx+1, gz)*6.3});
-    } else if (r < forest + .035){
-      if (rc >= ROCK_MAX) continue;
-      const s = .6 + hash2(gx+7, gz+7)*1.1;
-      setInst(rocks, rc++, ox, height(ox, oz) - .15*s, oz, hash2(gx, gz-9)*6.3, s);
-      obstacles.push({x:ox, z:oz, r:.8*s, h:.55*s, kind:'rock'});
-    } else if (r > .955 && cc < CR_MAX && !taken.has(key)){
-      crystals.push({key, x:ox, z:oz, y:height(ox, oz) + 1.45, i:cc++});
-    } else if (r > .942 && r <= .955 && sc < SM_MAX && !taken.has(key)){
-      const y = height(ox, oz) - .1;
-      const q = hash2(gx+61, gz+23), gold = q < .035, giant = q > .965;
-      snowmanMesh.setColorAt(sc, gold ? SM_GOLD : WHITEC);
-      setInst(snowmanMesh, sc++, ox, y, oz, (hash2(gx+4, gz)-.5)*1.2, giant ? 2.6 : .9 + hash2(gx, gz+8)*.3);
-      obstacles.push({x:ox, z:oz, r:giant ? 2.4 : .95, h:99, kind:'snowman', key, gold, giant});
-    }
+      obstacles.push({x, z, r:3.3, h:99, kind:'cabin'}); kc++;
+    } else if (c.t === 'gift'){
+      if (gc[v] >= GIFT_MAX) continue;
+      setInst(giftMeshes[v], gc[v]++, x, y, z, ry, 1); obstacles.push({x, z, r:.7, h:1.3, kind:'gift', key});
+    } else if (fallen.length < 4) fallen.push({key, x, z, y});
   }
   treeMeshes.forEach((m, i) => { m.count = tc[i]; m.instanceMatrix.needsUpdate = true; m.computeBoundingSphere(); });
   flags.count = fc; flags.instanceMatrix.needsUpdate = true; flags.computeBoundingSphere();
@@ -957,6 +997,7 @@ function rebuildWorld(px, pz){
   for (const m of [cabinMesh, winMesh, glowMesh]){ m.count = kc; m.instanceMatrix.needsUpdate = true; m.computeBoundingSphere(); }
   for (let i=kc; i<CAB_MAX; i++) smokeU.uO.value[i].w = 0;
   crystalMesh.count = cc; crGlow.geometry.setDrawRange(0, cc);
+  for (const m of [...treeMeshes, ...giftMeshes, flags, rocks, litMesh, snowmanMesh, cabinMesh, winMesh, glowMesh, crystalMesh]) m.visible = m.count > 0;
 }
 
 /* ================= 소리 ================= */
@@ -1047,7 +1088,8 @@ const keys = {};
 const MAP = {KeyW:'u', ArrowUp:'u', KeyS:'d', ArrowDown:'d', KeyA:'l', ArrowLeft:'l', KeyD:'r', ArrowRight:'r'};
 let jumpQ = 0;
 addEventListener('keydown', e => {
-  if (e.target.tagName === 'INPUT') return;
+  if (e.code === 'Escape' && trail.length && !playing){ back(); return; }
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON' && !playing && (e.code === 'Space' || e.code === 'Enter')) return;
   if (!playing && !home()) { if (e.code === 'Escape' && started) togglePause(); return; }
   if (MAP[e.code]){ keys[MAP[e.code]] = 1; e.preventDefault(); if (!playing && ready && !e.repeat) start(); }
   else if (e.code === 'Space'){ e.preventDefault(); if (!playing && ready) start(); else jumpQ = .15; }
@@ -1095,7 +1137,7 @@ let time = 0;
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), tp = new THREE.Vector3(), tl = new THREE.Vector3();
 const RMAX = 3.4, BIG = 1.6, GROW = .0035;
 const P = {x:save.x||0, z:save.z||0, y:0, vx:0, vz:0, vy:0, ground:true, air:0, r:Math.min(save.r||1, RMAX), rt:Math.min(save.r||1, RMAX), ice:0};
-const newRun = () => ({score:0, dist:0, since:0, bonus:0, loot:0});
+const newRun = () => ({dist:0, since:0, bonus:0});
 let run = Object.assign(newRun(), save.run), dayNo = save.days || 0;
 // 부딪히지 않고 굴리면 오르고(250 m마다 +1, 최대 +2), 결정이나 희귀한 것이 더해 준다. 쿵 부딪히면 처음부터
 const mult = () => Math.min(5, 1 + Math.min(2, run.since/250) + run.bonus);
@@ -1110,8 +1152,10 @@ const hot = window.claude?.hot;
 hot?.snapshot?.(() => net.on ? {} : ({run, x:P.x, z:P.z, dayT}));
 
 function toast(txt){ const t = $('toast'); t.textContent = txt; t.classList.remove('show'); void t.offsetWidth; t.classList.add('show'); toastT = 1.7; }
-// 최고 기록에는 남에게서 뺏은 점수를 넣지 않는다
-function addScore(n){ save.total += n; save.week = addWeek(save.week, n, Date.now()); run.score += n; save.best = Math.max(save.best, run.score - Math.max(0, run.loot || 0)); }
+function addScore(n){
+  const w = save.week && save.week.w; save.total += n; save.week = addWeek(save.week, n, clock()); save.best = Math.max(save.best, save.week.s);
+  if (w && w !== save.week.w && playing) toast('새로운 한 주가 시작됐어요');
+}
 // 굴린 만큼 커지되, 클수록 천천히 큰다
 function grow(d){
   const was = P.rt; P.rt = Math.max(1, Math.min(RMAX, P.rt + d));
@@ -1121,14 +1165,23 @@ function grow(d){
 /* ================= 메뉴 ================= */
 const SITE = 'https://jinyungstudio-source.github.io/snow-roll/';
 const embedded = !!window.claude || /claudeusercontent|claude\.ai/.test(location.hostname);   // 아티팩트 안에서는 직접 연결이 막힌다
-const VIEWS = ['home', 'together', 'room'];
-function view(v){ VIEWS.forEach(k => { $(k).hidden = k !== v; }); }
+const VIEWS = ['home', 'together', 'room', 'rank', 'friends', 'person', 'nameV', 'report', 'inbox'], DEEP = VIEWS.slice(3);
+let at = 'home', noteT = 0; const trail = [];   // 지금 화면과 되돌아갈 화면들
+function view(v){
+  at = v; VIEWS.forEach(k => { $(k).hidden = k !== v; }); if (DEEP.indexOf(v) < 0) trail.length = 0;
+  $('veil').classList.toggle('deep', DEEP.indexOf(v) >= 0); $('veil').scrollTop = 0; note('');
+}
+function openView(v){ if (v === at) return; trail.push(at); const keep = trail.slice(); view(v); trail.splice(0, trail.length, ...keep); const h = $(v).querySelector('h2'); if (h) h.focus(); }
+function back(){ const v = trail.pop() || 'home', keep = trail.slice(); view(v); trail.splice(0, trail.length, ...keep); if (DEEP.indexOf(v) >= 0) social.refresh(); else recLine(); }
+function note(t){ setText($('note'), t); clearTimeout(noteT); if (t) noteT = setTimeout(() => setText($('note'), ''), 6000); }
+document.querySelectorAll('.back').forEach(b => { b.onclick = back; });
 const home = () => !$('home').hidden;
+const foundText = () => { const l = Object.keys(FOUND).filter(k => save.found && save.found[k]); return l.length ? `희귀한 것 ${l.length}/${Object.keys(FOUND).length} · ` + l.map(k => FOUND[k]).join(', ') : ''; };
 function recLine(){
-  setText($('rec'), save.total > 0 ? `지금까지 ${fmt(save.totalDist)} m · 누적 ${fmt(save.total)}점 · 최고 ${fmt(save.best)}점` : '');
-  const fd = Object.keys(FOUND).filter(k => save.found && save.found[k]);
-  setText($('found'), fd.length ? `희귀한 것 ${fd.length}/${Object.keys(FOUND).length} · ` + fd.map(k => FOUND[k]).join(', ') : '');
-  $('reset').hidden = !(save.total > 0);
+  const on = !!me();
+  setText($('rec'), save.total > 0 ? `이번 주 ${fmt(score())}점 · 누적 ${fmt(save.total)}점` : '');
+  setText($('found'), on ? '' : foundText());
+  $('reset').hidden = on || !(save.total > 0); $('keys').hidden = save.total > 500;
   setText($('go'), paused ? '계속 굴리기' : save.total > 0 ? '이어서 굴리기' : '혼자 굴리기');
 }
 let hintT = 0;
@@ -1144,7 +1197,7 @@ function togglePause(){
   paused = !paused; playing = !paused; releasePointers(); for (const k in keys) keys[k] = 0;
   if (paused){
     if (!net.on) rollG?.gain.setTargetAtTime(0, ac.currentTime, .03);
-    Promise.resolve(flush(true)).then(showWeek); recLine(); view(net.on ? 'room' : 'home'); setText($('lead'), '잠시 멈췄어요. 눈은 계속 내리고 있어요.');
+    flush(true); recLine(); view(net.on ? 'room' : 'home'); setText($('lead'), '잠시 멈췄어요. 눈은 계속 내리고 있어요.');
     document.body.classList.remove('playing'); $('veil').classList.remove('off'); $(net.on ? 'back' : 'go').focus();
   } else start();
 }
@@ -1153,13 +1206,12 @@ $('pause').onclick = () => { $('pause').blur(); togglePause(); };
 let resetArm = false;
 $('reset').onclick = () => {
   if (!resetArm){ resetArm = true; setText($('reset'), '한 번 더 누르면 기록이 모두 지워져요'); setTimeout(() => { resetArm = false; setText($('reset'), '기록 지우기'); }, 4000); return; }
-  // 로그인한 채 지우면 계정 기록도 지운다
-  save = Object.assign(blank(), {uid: save.uid, wiped: account?.uid() ? Date.now() : save.wiped || 0});
-  run = newRun(); respawn(0, 0, 0); persist(); account?.dropWeek(); account?.save(true);
-  resetArm = false; setText($('reset'), '기록 지우기'); recLine(); hud();
+  wipe();
+  resetArm = false; setText($('reset'), '기록 지우기'); recLine();
 };
-function respawn(x, z, yaw){
-  P.r = P.rt = 1; taken.clear(); place(x, z, yaw);
+function wipe(){ save = blank(); run = newRun(); respawn(0, 0, 0); persist(); hud(); }
+function respawn(x, z, yaw, keep){
+  if (!keep) P.r = P.rt = 1; taken.clear(); place(x, z, yaw);
 }
 function place(x, z, yaw){
   Object.assign(P, {x, z, vx:0, vz:0, vy:0, ground:true, air:0}); P.y = groundY(x, z);
@@ -1168,7 +1220,7 @@ function place(x, z, yaw){
   camPos.set(x + Math.sin(yaw)*12, P.y + 5, z + Math.cos(yaw)*12); camLook.set(x, P.y + 1, z);
 }
 let visited = false;   // 방에 들어간 뒤로는 혼자 하던 자리를 덮어쓰지 않는다
-function flush(now){ if (!visited){ save.x = P.x; save.z = P.z; save.dayT = dayT; save.r = P.rt; save.run = Object.assign({}, run); } persist(); return account?.save(now === true); }
+function flush(now){ if (!visited){ save.x = P.x; save.z = P.z; save.dayT = dayT; } save.r = P.rt; save.run = Object.assign({}, run); persist(); return account ? account.save(now === true) : Promise.resolve(); }
 setInterval(() => { if (playing) flush(); }, 3000);
 addEventListener('visibilitychange', () => { if (document.hidden){ flush(true); if (playing && !net.on) togglePause(); } });
 addEventListener('pagehide', () => flush(true));
@@ -1177,9 +1229,17 @@ addEventListener('pagehide', () => flush(true));
 const VIEW_R = 130;   // 작은 지도가 보여주는 반경(m)
 const COLORS = ['#ff8f8f', '#7fc4ff', '#ffd27a', '#9be39b', '#c9a4ff', '#ffa86b', '#7fe3da', '#ff9fd2'];
 const others = new Map();   // slot -> 다른 사람의 눈덩이
-let names = new Map(), netState = '';
-
-const net = createNet({
+let names = new Map(), uids = new Map(), netState = '';
+// 서버 코드는 첫 화면이 뜬 뒤에 불러온다. 그전에는 혼자 굴리는 상태로 둔다
+let net = {on:false, slot:-1, code:'', plaza:false}, account = null, onlineP = null;
+const VER = ((document.currentScript && document.currentScript.src) || '').split('?')[1] || '';
+function online(){
+  if (!onlineP) onlineP = new Promise((ok, no) => {
+    const t = document.createElement('script'); t.src = 'online.bundle.js' + (VER ? '?' + VER : ''); t.onload = ok; t.onerror = () => { onlineP = null; t.remove(); no(new Error('load')); }; document.head.appendChild(t);
+  }).then(() => { net = window.SnowOnline.createNet(netH); account = window.SnowOnline.createAccount(accH); });
+  return onlineP;
+}
+const netH = {
   status(s){
     netState = s;
     if (s === 'full'){ if (started){ leave(); return; } toRoomForm('이 방은 여덟 명이 다 찼어요. 다른 방을 만들어 주세요.'); return; }
@@ -1187,14 +1247,14 @@ const net = createNet({
     roomLine();
   },
   roster(l){
-    const next = new Map(l);
+    const next = new Map(l.map(v => [v[0], isBad(v[1]) ? '눈덩이' : v[1]])); uids = new Map(l.map(v => [v[0], v[2]]));
     if (started) next.forEach((n, k) => { if (k !== net.slot && !names.has(k) && names.size) toast(`${n} 님이 들어왔어요`); });
     names = next;
     others.forEach((o, k) => { if (!names.has(k)) removeOther(k); });
     ball.material.color.set(0xf4f7fd).lerp(new THREE.Color(COLORS[net.slot]), .22);
     const ul = $('members'); ul.textContent = '';
     names.forEach((n, k) => { const li = document.createElement('li'), i = document.createElement('i'); i.style.background = COLORS[k]; li.append(i, n + (k === net.slot ? ' (나)' : ''));
-      if (k !== net.slot){ const b = document.createElement('button'); b.type = 'button'; b.className = 't'; b.textContent = '옆으로 가기'; b.setAttribute('aria-label', n + ' 옆으로 가기'); b.onclick = () => goTo(k); li.appendChild(b); }
+      if (k !== net.slot){ const b = document.createElement('button'); b.type = 'button'; b.className = 't'; b.textContent = '옆으로 가기'; b.setAttribute('aria-label', n + ' 옆으로 가기'); b.onclick = () => goTo(k); const p = b.cloneNode(); p.textContent = '프로필'; p.setAttribute('aria-label', n + ' 프로필'); p.onclick = () => social.person(uids.get(k), n); li.append(b, p); }
       ul.appendChild(li); });
     roomLine();
   },
@@ -1206,9 +1266,9 @@ const net = createNet({
     if (taken.has(key)) return; taken.add(key); worldDirty = true;
     const o = live && obstacles.find(v => v.key === key); if (o) breakFx(o, Math.sin(ang), Math.cos(ang));
   },
-  mine: () => [P.x, P.y, P.z, P.vx, P.vz, P.r, P.ground ? 1 : 0, document.hidden ? 1 : 0, P.vy, Math.floor(run.score)].map((v, i) => i === 5 ? Math.round(v*100)/100 : Math.round(v*10)/10),
+  mine: () => [P.x, P.y, P.z, P.vx, P.vz, P.r, P.ground ? 1 : 0, document.hidden ? 1 : 0, P.vy, Math.floor(score())].map((v, i) => i === 5 ? Math.round(v*100)/100 : Math.round(v*10)/10),
   near(){ let d = 1e9; others.forEach(o => { if (o.s && !o.away) d = Math.min(d, Math.hypot(o.x-P.x, o.z-P.z)); }); return d; }
-});
+};
 
 // 친구 가까이에 내려앉는다. 자리마다 방향이 달라 겹치지 않는다
 function beside(x, z){ const a = Math.max(0, net.slot)/8*Math.PI*2; return [x + Math.sin(a)*12, z + Math.cos(a)*12, a]; }
@@ -1217,7 +1277,7 @@ function goTo(k){ const o = others.get(k); if (!o || !o.s) return; place(...besi
 // 순위: 앞의 셋과 나만 보여준다
 const boardRows = [];
 function drawBoard(){
-  const l = [{k:net.slot, v:Math.floor(run.score)}]; others.forEach((o, k) => l.push({k, v:o.score}));
+  const l = [{k:net.slot, v:Math.floor(score())}]; others.forEach((o, k) => l.push({k, v:o.score}));
   l.sort((a, b) => b.v-a.v || a.k-b.k); l.forEach((r, i) => { r.n = i+1; });
   const show = names.size < 2 ? [] : l.filter(r => r.n <= 3 || r.k === net.slot);
   while (boardRows.length < show.length){
@@ -1264,7 +1324,7 @@ function updateOthers(dt){
 function drawTags(){
   others.forEach((o, k) => {
     ov.set(o.x, o.y + o.rr + .9, o.z).project(camera);
-    const on = o.s && started && ov.z < 1 && Math.abs(ov.x) < 1.1 && Math.abs(ov.y) < 1.1;
+    const on = o.s && playing && ov.z < 1 && Math.abs(ov.x) < 1.1 && Math.abs(ov.y) < 1.1;
     o.tag.style.opacity = on ? 1 : 0;
     if (on) o.tag.style.transform = `translate(${((ov.x*.5+.5)*innerWidth).toFixed(1)}px,${((.5-ov.y*.5)*innerHeight).toFixed(1)}px) translate(-50%,-100%)`;
     const far = Math.hypot(o.x-P.x, o.z-P.z);
@@ -1319,8 +1379,8 @@ function referee(k, o){
   if (!win) return;
   const loser = win > 0 ? k : net.slot;
   if (time < (guard.get(loser) || 0)) return;
-  const score = loser === k ? o.score : run.score, all = [run.score]; others.forEach(v => all.push(v.score));
-  const n = loot(score, score >= Math.floor(Math.max(...all)));
+  const had = loser === k ? o.score : score(), all = [score()]; others.forEach(v => all.push(v.score));
+  const n = loot(had, had > 0 && had >= Math.floor(Math.max(...all)));
   if (n <= 0) return;
   guard.set(loser, time + 3);
   // 상대에게 알려진 뒤에만 내 점수를 바꾼다
@@ -1328,10 +1388,10 @@ function referee(k, o){
 }
 function takePoints(p, k){
   if (!net.on || !p) return;
-  const name = names.get(k) || '누군가', d = Math.max(p, -Math.floor(run.score));
-  run.score += d; run.loot = (run.loot || 0) + d;
-  if (p > 0) toast(`${name}에게서 ${fmt(p)}점 뺏었어요!`);
-  else { toast(`${name}에게 ${fmt(-p)}점 뺏겼어요`); grow(-P.rt*.08); burst(P.x, P.y, P.z, 60, 4.5, .6); }
+  const name = names.get(k) || '누군가', d = Math.max(p, -Math.floor(score()));
+  if (!d) return; save.week = addWeek(save.week, d, clock()); save.best = Math.max(save.best, save.week.s); hud();
+  if (p > 0) { toast(`${name}에게서 ${fmt(d)}점 뺏었어요!`); sfx.goal(); }
+  else { toast(`${name}에게 ${fmt(-d)}점 뺏겼어요`); grow(-P.rt*.08); burst(P.x, P.y, P.z, 60, 4.5, .6); }
 }
 
 function breakFx(o, dx, dz){
@@ -1341,10 +1401,10 @@ function breakFx(o, dx, dz){
   else if (o.kind === 'tree'){ fellTree(o, dx, dz); burst(o.x, gy + 2.5, o.z, 60, 3, .6); }
 }
 
-function enterRoom(at){
+function enterRoom(near){
   visited = true;
-  run = newRun(); $('hud').classList.add('multi');
-  respawn(...(at ? beside(at[0], at[1]) : [0, 0, 0])); if (!net.plaza) try { history.replaceState(null, '', '#' + net.code); } catch(e) {}
+  $('hud').classList.add('multi'); account.setRoom(net.code);
+  respawn(...(near ? beside(near[0], near[1]) : [0, 0, 0]), true); if (!net.plaza) try { history.replaceState(null, '', '#' + net.code); } catch(e) {}
   setText($('codeL'), net.plaza ? '같이 굴리는 중' : '방 코드'); setText($('code'), net.plaza ? '모두의 눈밭' : net.code); $('code').classList.toggle('word', net.plaza); $('copy').hidden = net.plaza; start(); roomLine();
 }
 function roomLine(){
@@ -1352,7 +1412,7 @@ function roomLine(){
   setText($('wait'), !net.on ? '' : w ? '다시 연결하는 중' : names.size < 2 ? (net.plaza ? '모두의 눈밭 · 지금은 혼자예요' : `방 ${net.code} · 친구를 기다리는 중`) : '');
   $('invite').hidden = !(net.on && !net.plaza && !w && names.size < 2);
 }
-function toRoomForm(msg){ view('together'); setText($('msg'), msg || ''); busy(false); }
+function toRoomForm(msg){ view('together'); $('nameBox').hidden = !!(me() && me().name); setText($('msg'), msg || ''); busy(false); }
 function busy(b){ $('plaza').disabled = $('make').disabled = $('join').disabled = b; }
 let myName = ''; try { myName = localStorage.getItem(KEY+'.name') || ''; } catch(e) {}
 $('name').value = myName;
@@ -1360,9 +1420,21 @@ $('name').value = myName;
 const ADJ = ['포근한', '반짝이는', '졸린', '느긋한', '동그란', '수줍은', '씩씩한', '고요한', '폭신한', '용감한'], NOUN = ['눈송이', '고드름', '눈토끼', '솔방울', '찐빵', '귤', '벙어리장갑', '눈사람', '호빵', '썰매'];
 const pick = a => a[Math.floor(Math.random()*a.length)];
 const iceName = () => { for (;;){ const n = pick(ADJ) + ' ' + pick(NOUN); if (n.length <= 10) return n; } };
-function connect(code){
-  if (code){ myName = cleanName($('name').value); try { localStorage.setItem(KEY+'.name', myName); } catch(e) {} }
-  flush(); initAudio(); busy(true); setText($('msg'), '연결하는 중'); started = playing = paused = false; net.enter(code, code ? myName : iceName());
+async function connect(code){
+  const m = me(), typed = $('name').value.trim(), shared = CODE_RE.test(code); let n = m && m.name;
+  if (!n && shared && typed){ const bad = nameError(typed); if (bad){ setText($('msg'), bad); $('name').focus(); return; } }
+  initAudio(); busy(true); setText($('msg'), '연결하는 중');
+  try {
+    await online();
+    if (!n){   // 다른 사람이 등록한 이름은 쓸 수 없다
+      const free = async v => !(await rest('names/' + nameKey(v)));
+      if (shared){
+        n = cleanName(typed); if (!await free(n)){ busy(false); setText($('msg'), '이미 다른 사람이 쓰는 이름이에요. 다른 이름을 적거나 로그인해 주세요.'); $('name').focus(); return; }
+        myName = n; try { localStorage.setItem(KEY+'.name', n); } catch(e) {}
+      } else { for (let i=0; i<5; i++){ n = iceName(); if (await free(n)) break; } }
+    }
+  } catch(e) { busy(false); setText($('msg'), '연결 서버에 닿지 않아요. 인터넷을 확인하고 다시 눌러 주세요.'); return; }
+  flush(); started = playing = paused = false; net.enter(code, n);
 }
 $('with').onclick = () => { if (embedded) return; toRoomForm(); };
 $('with').hidden = !NET_READY; $('plaza').onclick = () => connect('');
@@ -1374,7 +1446,7 @@ $('joinF').onsubmit = e => {
   connect(c);
 };
 $('cancel').onclick = () => { if (net.on){ leave(); return; } view('home'); };
-async function leave(){ await Promise.race([net.leave(), new Promise(r => setTimeout(r, 900))]); try { history.replaceState(null, '', location.pathname + location.search); } catch(e) {} location.reload(); }
+async function leave(){ flush(true); await Promise.race([net.leave(), new Promise(r => setTimeout(r, 900))]); try { history.replaceState(null, '', location.pathname + location.search); } catch(e) {} location.reload(); }
 $('leave').onclick = leave;
 async function share(btn){
   const url = location.origin + location.pathname + '#' + net.code, was = btn.textContent; let ok = false;
@@ -1387,7 +1459,7 @@ $('invite').onclick = $('copy').onclick = e => { e.currentTarget.blur(); share(e
 
 const el = {sc:$('sc'), sub:$('sub'), mult:$('mult')};
 function hud(){
-  setText(el.sc, fmt(run.score)); setText(el.sub, `지름 ${(P.r*2).toFixed(2)} m`);
+  setText(el.sc, fmt(score())); setText(el.sub, `지름 ${(P.r*2).toFixed(2)} m`);
   const m = mult(); setText(el.mult, `×${m.toFixed(1)}`); el.mult.classList.toggle('hot', m >= 2);
   if (net.on){ roomLine(); drawBoard(); drawRadar(); }
 }
@@ -1522,12 +1594,15 @@ function step(dt){
 
 /* ================= 품질 자동 조절 ================= */
 const DPR = Math.min(devicePixelRatio || 1, 2);
-const LEVELS = [{pr:DPR, sh:2048, bloom:true}, {pr:Math.min(DPR, 1.5), sh:2048, bloom:true}, {pr:Math.min(DPR, 1.1), sh:1024, bloom:true}, {pr:.85, sh:1024, bloom:false}];
+// 해상도, 그림자, 빛 번짐, 계단 현상 줄이기, 나무를 간단히 그리기 시작하는 거리(m)
+const LEVELS = [{pr:DPR, sh:2048, bloom:true, aa:4, far:45}, {pr:Math.min(DPR, 1.5), sh:2048, bloom:true, aa:4, far:32}, {pr:Math.min(DPR, 1.1), sh:1024, bloom:true, aa:2, far:24}, {pr:.85, sh:1024, bloom:false, aa:2, far:18}];
 let qLevel = coarse ? 1 : 0, ftAvg = 16, qTimer = 0;
 function applyQuality(){
   const L = LEVELS[qLevel];
   renderer.setPixelRatio(L.pr); composer.setPixelRatio(L.pr);
   if (sunLight.shadow.mapSize.x !== L.sh){ sunLight.shadow.mapSize.set(L.sh, L.sh); sunLight.shadow.map?.dispose(); sunLight.shadow.map = null; }
+  for (const t of [composer.renderTarget1, composer.renderTarget2]) if (t.samples !== L.aa){ t.samples = L.aa; t.dispose(); }
+  if (treeFar !== L.far){ treeFar = L.far; worldDirty = true; }
   bloom.enabled = L.bloom; resize();
 }
 function resize(){
@@ -1569,7 +1644,7 @@ function frameLoop(now){
 
   bulbMat.color.setScalar(1.1 + ST.win*2.7 + Math.sin(time*1.7)*.25*ST.win);
   { const on = ST.night > .4; let n = 0; if (on) for (const c of fallen){ if (taken.has(c.key)) continue; setInst(fallenMesh, n, c.x, c.y + Math.sin(time*1.6)*.15, c.z, time*.9, 1); setInst(fallenGlow, n, c.x, c.y - 1.35, c.z, 0, .8); n++; }
-    fallenMesh.count = fallenGlow.count = n; fallenMesh.instanceMatrix.needsUpdate = fallenGlow.instanceMatrix.needsUpdate = true; }
+    fallenMesh.count = fallenGlow.count = n; fallenMesh.visible = fallenGlow.visible = n > 0; fallenMesh.instanceMatrix.needsUpdate = fallenGlow.instanceMatrix.needsUpdate = true; }
 
   // 카메라
   if (!started){
@@ -1632,6 +1707,8 @@ function frameLoop(now){
   if (toastT > 0){ toastT -= dt; if (toastT <= 0) $('toast').classList.remove('show'); }
   hudT -= dt; if (hudT <= 0){ hudT = .1; hud(); }
 
+  // 버거운 기기에서는 그림자를 두 프레임에 한 번만 다시 그린다
+  renderer.shadowMap.autoUpdate = qLevel < 2; if (qLevel >= 2 && frame & 1) renderer.shadowMap.needsUpdate = true;
   composer.render(dt);
 
   // 프레임이 버거우면 품질 한 단계 낮추기
@@ -1640,67 +1717,49 @@ function frameLoop(now){
 }
 
 /* ================= 계정 ================= */
-let account = null;
-const acctLine = txt => { setText($('acct'), txt); $('acct').hidden = !txt; };
-let who = null;
-const whoLine = () => acctLine(who === null ? '' : `${who ? who + ' · ' : ''}계정에 기록을 저장해요`);
-function adopt(from, rec){
-  if (from === 'local'){ Object.assign(save, rec); persist(); whoLine(); return; }
-  save = Object.assign(blank(), rec); dayNo = save.days || 0;
-  if (!visited){
-    run = Object.assign(newRun(), save.run); dayT = save.dayT; P.r = P.rt = Math.min(save.r || 1, RMAX);
-    place(save.x || 0, save.z || 0, 0);
+const me = () => account && account.me.uid ? account.me : null;
+let wasIn = false;
+const accH = {
+  read: () => save, now: clock, offset(v){ offset = v; },
+  adopt(from, rec){
+    rec = upgrade(Object.assign({}, rec));
+    if (from === 'local'){ Object.assign(save, rec); persist(); return; }
+    save = Object.assign(blank(), rec); dayNo = save.days || 0; run = Object.assign(newRun(), save.run);
+    P.rt = Math.max(1, Math.min(save.r || 1, RMAX)); if (!visited){ P.r = P.rt; dayT = save.dayT; place(save.x || 0, save.z || 0, 0); }
+    persist(); hud();
+  },
+  changed(m){
+    setText($('meB'), !m.uid ? '로그인' : m.ready ? '내 정보' : '불러오는 중'); $('dot').hidden = !Object.keys(m.asks).some(k => !m.friends[k]);
+    if (m.uid) note(''); recLine();
+    if (m.ready && !wasIn){ wasIn = true; if (!m.name && !playing && (at === 'home' || DEEP.indexOf(at) >= 0)) social.nameForm(save.named ? '쓰던 이름은 더 이상 쓸 수 없어요. 새 이름을 정해 주세요.' : ''); else if (DEEP.indexOf(at) >= 0) social.refresh(); return; }
+    if (!m.uid) wasIn = false;
+    if (at === 'friends') social.refresh();
+  },
+  failed(){ note('계정에 아직 닿지 않아요. 기록은 이 기기에 남아 있고, 다시 시도할게요.'); }
+};
+// 앱 안 브라우저에서는 구글이 로그인을 막는다
+const IN_APP = /KAKAOTALK|Instagram|FBAN|FBAV|NAVER\(inapp|\bLine\/|; wv\)/i.test(navigator.userAgent);
+async function login(){
+  if (IN_APP){ note('이 앱 안에서는 구글 로그인이 막혀요. Chrome이나 Safari로 열어 주세요.'); return; }
+  $('meB').disabled = true;
+  try { await online(); await account.signIn(); }
+  catch(e) {
+    const c = e && e.code;
+    if (c !== 'auth/popup-closed-by-user' && c !== 'auth/cancelled-popup-request') note(c === 'auth/popup-blocked' ? '팝업이 막혔어요. 팝업을 허용하고 다시 눌러 주세요.' : c === 'auth/operation-not-allowed' || c === 'auth/unauthorized-domain' || c === 'auth/configuration-not-found' ? '로그인 설정이 아직 끝나지 않았어요.' : '로그인하지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.');
   }
-  persist(); recLine(); hud(); whoLine();
+  $('meB').disabled = false;
 }
-// 이번 주 금·은·동과 지난주 1등
-async function showWeek(){
-  if (!account) return;
-  const w = weekId(Date.now());
-  try {
-    const [now, last] = await Promise.all([account.top(w, 3), account.top(w-1, 1)]);
-    const ol = $('podium'); ol.textContent = '';
-    now.forEach((r, i) => {
-      const li = document.createElement('li'), n = document.createElement('span'), s = document.createElement('em');
-      n.textContent = ['🥇', '🥈', '🥉'][i] + ' ' + r.n + (r.uid === account.uid() ? ' (나)' : ''); s.textContent = fmt(r.s) + '점';
-      if (r.uid === account.uid()) li.className = 'me';
-      li.append(n, s); ol.appendChild(li);
-    });
-    setText($('weekHint'), !now.length ? '아직 아무도 없어요. 첫 금메달에 도전해 보세요.' : account.uid() ? `내 순위 이름: ${nick()}` : '로그인하면 순위에 올라요.');
-    setText($('lastWeek'), last.length ? `지난주 🥇 ${last[0].n} · ${fmt(last[0].s)}점` : '');
-    $('week').hidden = false;
-  } catch(e) { $('week').hidden = true; }   // 순위를 못 읽으면 조용히 숨긴다
-}
-// 순위는 누구나 볼 수 있으므로 구글 계정 이름은 쓰지 않는다
-function nick(){
-  if (myName && myName !== '눈덩이') return myName;
-  if (!save.nick){ save.nick = iceName(); persist(); }
-  return save.nick;
-}
-function startAccount(){
-  if (!NET_READY || embedded) return;
-  account = createAccount({
-    read: () => save, adopt, nick, saved: showWeek,
-    user(name){ who = name; setText($('login'), name === null ? '구글로 로그인' : '로그아웃'); $('login').disabled = false; acctLine(name === null ? '' : '계정 기록을 불러오는 중'); showWeek(); },
-    failed(){ acctLine('계정 저장에 아직 닿지 않아요. 기록은 이 기기에 남아 있고, 다시 시도할게요.'); }
-  });
-  $('login').hidden = false;
-  $('login').onclick = async () => {
-    const b = $('login'); b.blur();
-    if (!account.uid() && IN_APP){ acctLine('이 앱 안에서는 구글 로그인이 막혀요. Chrome이나 Safari로 열어 주세요.'); return; }
-    b.disabled = true;
-    try { if (account.uid()){ flush(true); await account.signOut(); } else await account.signIn(); }
-    catch(e) {
-      const c = e && e.code;
-      if (c !== 'auth/popup-closed-by-user' && c !== 'auth/cancelled-popup-request') acctLine(c === 'auth/popup-blocked' ? '팝업이 막혔어요. 팝업을 허용하고 다시 눌러 주세요.' : c === 'auth/operation-not-allowed' || c === 'auth/unauthorized-domain' ? '로그인 설정이 아직 끝나지 않았어요.' : '로그인하지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.');
-    }
-    b.disabled = false;
-  };
-}
+const social = createSocial({
+  acc: () => account, me, score, total: () => save.total, best: () => save.best, now: clock, fmt, open: openView, back, at: () => at, note, login, wipe,
+  home(){ view('home'); recLine(); }, join: code => { view('together'); connect(code); }, joinable: () => !net.on && !embedded,
+  extra: () => [foundText(), `굴린 거리 ${fmt(save.totalDist)} m`].filter(Boolean), suggest: () => myName && !nameError(myName) ? myName : iceName(), named(){ save.named = 1; persist(); }
+});
+$('rankB').onclick = social.rank; $('friendB').onclick = social.friends;
+$('meB').onclick = () => { const m = me(); if (!m) login(); else if (m.ready) social.person(m.uid, m.name); };
 
 /* ================= 시작 ================= */
 function boot(d){
-  if (d && d.run){ run = Object.assign(newRun(), d.run); P.x = d.x ?? P.x; P.z = d.z ?? P.z; dayT = d.dayT ?? dayT; }
+  if (d && d.run){ run = Object.assign(newRun(), d.run); delete run.score; P.x = d.x ?? P.x; P.z = d.z ?? P.z; dayT = d.dayT ?? dayT; }
   P.y = groundY(P.x, P.z);
   trailRecenter(P.x, P.z, true);
   updateTiles(P.x, P.z, true); rebuildWorld(P.x, P.z);
@@ -1712,6 +1771,6 @@ function boot(d){
   const c = location.hash.slice(1).toUpperCase();
   if (NET_READY && !embedded && CODE_RE.test(c)){ toRoomForm(`친구 방 ${c}에 초대받았어요. 이름을 적고 들어가세요.`); $('codeIn').value = c; $('together').classList.add('invited'); }
   requestAnimationFrame(t => { prev = t; frameLoop(t); });
-  startAccount();
+  if (NET_READY && !embedded){ $('nav').hidden = false; setTimeout(() => online().catch(() => {}), 600); }
 }
 if (hot?.ready) hot.ready(boot); else boot(hot?.data ?? {});

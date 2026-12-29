@@ -2,43 +2,41 @@
 // rooms/<방>/p/<자리>  {u 사용자, n 이름, s "x,y,z,vx,vz,r,땅,자리비움,vy,점수"}   끊기면 서버가 지운다
 // rooms/<방>/w/<키>    부수거나 주운 것 (값은 쓰러진 방향)
 // rooms/<방>/e/<자리>  그 사람에게 보낸 충돌
-import { initializeApp } from 'firebase/app';
-import { initializeAuth, signInAnonymously, connectAuthEmulator, indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence, browserPopupRedirectResolver } from 'firebase/auth';
+import { initializeApp, _addOrOverwriteComponent } from 'firebase/app';
+import { Component } from '@firebase/component';
+import { initializeAuth, signInAnonymously, connectAuthEmulator, browserLocalPersistence, browserPopupRedirectResolver } from 'firebase/auth';
 import { getDatabase, goOffline, goOnline, connectDatabaseEmulator, ref, child, get, set, push, remove, onValue, onChildAdded, onChildChanged, onChildRemoved, onDisconnect } from 'firebase/database';
-import { CONFIG } from './firebase-config.js';
+import { EMU, cfg, cleanName, EXTRAP } from './shared.js';
 
-const EMU = location.hostname === 'localhost' && /[?&]emu\b/.test(location.search);   // 내 컴퓨터에서 시험할 때
-const cfg = EMU ? {apiKey:'demo', projectId:'demo-snow', databaseURL:'http://localhost:9000/?ns=demo-snow-default-rtdb'} : CONFIG;
-export const READY = !!cfg;
-const CAP = 8, TICK = 100, STATE_N = 10, PLAZAS = 12;
-export const CODE_RE = /^[A-HJKMNP-Z2-9]{5}$/;
-export function newCode(){
-  const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', b = new Uint32Array(5); crypto.getRandomValues(b);
-  let s = ''; for (let i=0; i<5; i++) s += A[b[i] % A.length]; return s;
-}
-export const cleanName = s => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, '').trim().slice(0, 10) || '눈덩이';
-export const EXTRAP = 1;   // 위치를 예측하는 최대 시간(초)
+const CAP = 8, TICK = 100, STATE_N = 10, PLAZAS = 12, PLAZA_RE = /^plaza\d+$/;
 const parse = s => { const a = typeof s === 'string' && s.length < 120 ? s.split(',').map(Number) : []; return a.length === STATE_N && a.every(v => isFinite(v) && Math.abs(v) < 1e8) ? a : null; };
 
 let app, auth, db;
 function init(){
   if (app) return;
   app = initializeApp(cfg);
-  auth = initializeAuth(app, {persistence: EMU ? inMemoryPersistence : [indexedDBLocalPersistence, browserLocalPersistence], popupRedirectResolver: browserPopupRedirectResolver});
+  // IndexedDB는 쓰지 않는다. 뜨자마자 떠난 페이지가 뒤로 가기 캐시에 남으면 저장소를 잠가 로그인이 멈춘다.
+  // 그래서 로그인은 localStorage에 두고, IndexedDB를 쓰는 SDK 사용 통계(heartbeat)는 끈다
+  _addOrOverwriteComponent(app, new Component('heartbeat', () => ({triggerHeartbeat: async () => {}, getHeartbeatsHeader: async () => ''}), 'PRIVATE'));
+  auth = initializeAuth(app, {persistence: browserLocalPersistence, popupRedirectResolver: browserPopupRedirectResolver});
   db = getDatabase(app);
   if (EMU){ connectAuthEmulator(auth, 'http://localhost:9099', {disableWarnings:true}); connectDatabaseEmulator(db, 'localhost', 9000); }
+  // 다른 탭을 3분 넘게 보고 있으면 연결을 쉬고, 돌아오면 다시 잇는다
+  let t = 0;
+  document.addEventListener('visibilitychange', () => { clearTimeout(t); if (!db._instanceStarted) return; if (document.hidden) t = setTimeout(() => goOffline(db), nap.ms); else goOnline(db); });
 }
+export const nap = {ms:180000};
 
 export function firebase(){ init(); return {auth, db}; }
 
 // h: { status(s), roster(list), state(slot, arr), joined(near), bump(from, vx, vz), take(key, angle, live), mine(), near() 가장 가까운 사람까지 거리 }
 export function createNet(h){
-  const net = {on:false, slot:-1, code:'', name:'', plaza:false};
-  const people = new Map(); let subs = [], sent = null, sentT = 0, sleepT = 0, timer = 0, offset = 0, uid = '', live = false, last = '', room = null, gen = 0, solo = null, retryT = 0;
+  const net = {on:false, slot:-1, code:'', name:'', plaza:false, nap};
+  const people = new Map(); let subs = [], sent = null, sentT = 0, timer = 0, offset = 0, uid = '', live = false, last = '', room = null, gen = 0, solo = null, retryT = 0, want = '';
   const at = (...p) => child(room, p.join('/'));
   net.now = () => Date.now() + offset;
   const roster = () => {
-    h.roster(Array.from(people, ([k, v]) => [k, v.n]).sort((a, b) => a[0]-b[0]));
+    h.roster(Array.from(people, ([k, v]) => [k, v.n, v.u]).sort((a, b) => a[0]-b[0]));
     // 혼자 남으면, 나갈 때 부순 자국까지 서버가 치우게 한다
     const alone = people.size === 1; if (alone === solo || !live) return; solo = alone;
     for (const k of ['w', 'e']){ const d = onDisconnect(at(k)); (alone ? d.remove() : d.cancel()).catch(() => {}); }
@@ -68,12 +66,13 @@ export function createNet(h){
     try {
       init(); await auth.authStateReady(); if (!auth.currentUser) await signInAnonymously(auth); uid = auth.currentUser.uid;
       const first = net.slot < 0; let got = null;
-      for (let i=1; i<=(net.plaza && first ? PLAZAS : 1) && !got; i++){
-        if (net.plaza && first) net.code = 'plaza' + i;
+      const list = net.plaza && first ? Array.from({length:PLAZAS}, (_, i) => 'plaza' + (i+1)) : [net.code];
+      if (want) list.unshift(want);   // 친구가 있는 눈밭부터
+      for (const c of list){ if (got) break; net.code = c;
         room = ref(db, 'rooms/' + net.code); got = await claim(net.slot); if (g !== gen) return;
       }
       if (!got){ net.on = false; gen++; h.status('full'); return; }
-      if (got.empty && first) await Promise.all([remove(at('w')), remove(at('e'))]).catch(() => {});
+      want = ''; if (got.empty && first) await Promise.all([remove(at('w')), remove(at('e'))]).catch(() => {});
       await remove(at('e', got.k)).catch(() => {}); if (g !== gen) return;
       net.slot = got.k; people.clear(); solo = null; last = ''; sent = null;
       const near = Object.keys(got.now).filter(k => +k !== got.k).map(k => parse(got.now[k] && got.now[k].s)).filter(Boolean)[0];
@@ -110,14 +109,7 @@ export function createNet(h){
     set(at('p', net.slot, 's'), s).catch(() => {});
   }
 
-  // 다른 탭을 3분 넘게 보고 있으면 연결을 쉬고, 돌아오면 다시 잇는다
-  document.addEventListener('visibilitychange', () => {
-    clearTimeout(sleepT); if (!net.on || !db) return;
-    if (document.hidden) sleepT = setTimeout(() => goOffline(db), net.napMs); else goOnline(db);
-  });
-  net.napMs = 180000;
-
-  net.enter = (code, name) => { net.plaza = !code; net.code = code || ''; net.name = cleanName(name); net.slot = -1; net.on = true; clearInterval(timer); timer = setInterval(tick, TICK); attempt(++gen); };
+  net.enter = (code, name) => { want = PLAZA_RE.test(code) ? code : ''; net.plaza = !code || !!want; net.code = net.plaza ? '' : code; net.name = cleanName(name); net.slot = -1; net.on = true; clearInterval(timer); timer = setInterval(tick, TICK); attempt(++gen); };
   net.leave = async () => {
     const was = live; net.on = live = false; gen++; clearInterval(timer); clearTimeout(retryT); unlisten(); if (!was) return;
     if (people.size === 1) await Promise.all([remove(at('w')), remove(at('e'))]).catch(() => {});

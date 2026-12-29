@@ -2,13 +2,15 @@
   "name": "snow-roll",
   "private": true,
   "scripts": {
-    "build": "esbuild game.js --bundle --minify --target=chrome64 --outfile=game.bundle.js"
+    "build": "esbuild game.js --bundle --minify --target=chrome64 --outfile=game.bundle.js && esbuild online.js --bundle --minify --target=chrome64 --format=iife --global-name=SnowOnline --outfile=online.bundle.js",
+    "test": "node --test test/"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
     "three": "^0.170.0"
   },
   "dependencies": {
+    "@firebase/component": "0.7.6",
     "firebase": "13.5.1"
   }
 }
