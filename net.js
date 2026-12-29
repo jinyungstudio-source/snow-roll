@@ -87,7 +87,7 @@ export function createNet(h){
       onChildAdded(at('p'), s => put(id(s), s.val())), onChildChanged(at('p'), s => put(id(s), s.val())),
       onChildRemoved(at('p'), s => { people.delete(id(s)); if (id(s) !== net.slot) roster(); }),
       onChildAdded(at('w'), s => h.take(s.key, +s.val() || 0, loaded)), onValue(at('w'), () => { loaded = true; }, {onlyOnce:true}),
-      onChildAdded(at('e', net.slot), s => { const v = s.val(); remove(s.ref).catch(() => {}); if (v) h.bump(v.f|0, +v.x || 0, +v.z || 0); }),
+      onChildAdded(at('e', net.slot), s => { const v = s.val(); remove(s.ref).catch(() => {}); if (!v) return; if (v.p) h.loot(v.f|0, +v.p || 0); else h.bump(v.f|0, +v.x || 0, +v.z || 0); }),
       onValue(ref(db, '.info/serverTimeOffset'), s => { offset = s.val() || 0; }),
       onValue(ref(db, '.info/connected'), s => {
         if (g !== gen || !net.on) return;
@@ -123,7 +123,11 @@ export function createNet(h){
     if (people.size === 1) await Promise.all([remove(at('w')), remove(at('e'))]).catch(() => {});
     await remove(at('p', net.slot)).catch(() => {});
   };
+  // 충돌을 알리기 전에 지금 속도를 먼저 보낸다. 받는 쪽이 누가 들이받았는지 판정할 수 있게
+  net.sync = () => { if (!live) return; const a = h.mine(); last = a.join(','); sent = a; sentT = performance.now(); set(at('p', net.slot, 's'), last).catch(() => {}); };
   net.take = (key, ang) => { if (live) set(at('w', key), Math.round(ang*100)/100).catch(() => {}); };
   net.bump = (to, vx, vz) => { if (live) push(at('e', to), {f:net.slot, x:Math.round(vx*100)/100, z:Math.round(vz*100)/100}).catch(() => {}); };
+  // 뺏은 점수 알림. p>0이면 받는 사람이 잃고, p<0이면 얻는다. 규칙이 거절하면 reject
+  net.loot = (to, p) => live ? push(at('e', to), {f:net.slot, x:0, z:0, p}) : Promise.reject();
   return net;
 }

@@ -7,6 +7,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { createNet, newCode, cleanName, CODE_RE, READY as NET_READY, EXTRAP } from './net.js';
 import { createAccount, IN_APP } from './account.js';
+import { judge, loot } from './bump.js';
 
 const $ = id => document.getElementById(id);
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1093,7 +1094,7 @@ let time = 0;
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), tp = new THREE.Vector3(), tl = new THREE.Vector3();
 const RMAX = 3.4, BIG = 1.6, GROW = .0035;
 const P = {x:save.x||0, z:save.z||0, y:0, vx:0, vz:0, vy:0, ground:true, air:0, r:Math.min(save.r||1, RMAX), rt:Math.min(save.r||1, RMAX), ice:0};
-const newRun = () => ({score:0, dist:0, since:0, bonus:0});
+const newRun = () => ({score:0, dist:0, since:0, bonus:0, loot:0});
 let run = Object.assign(newRun(), save.run), dayNo = save.days || 0;
 // 부딪히지 않고 굴리면 오르고(250 m마다 +1, 최대 +2), 결정이나 희귀한 것이 더해 준다. 쿵 부딪히면 처음부터
 const mult = () => Math.min(5, 1 + Math.min(2, run.since/250) + run.bonus);
@@ -1108,7 +1109,8 @@ const hot = window.claude?.hot;
 hot?.snapshot?.(() => net.on ? {} : ({run, x:P.x, z:P.z, dayT}));
 
 function toast(txt){ const t = $('toast'); t.textContent = txt; t.classList.remove('show'); void t.offsetWidth; t.classList.add('show'); toastT = 1.7; }
-function addScore(n){ save.total += n; run.score += n; if (run.score > save.best) save.best = run.score; }
+// 최고 기록에는 남에게서 뺏은 점수를 넣지 않는다
+function addScore(n){ save.total += n; run.score += n; save.best = Math.max(save.best, run.score - Math.max(0, run.loot || 0)); }
 // 굴린 만큼 커지되, 클수록 천천히 큰다
 function grow(d){
   const was = P.rt; P.rt = Math.max(1, Math.min(RMAX, P.rt + d));
@@ -1132,7 +1134,7 @@ let hintT = 0;
 function hint(txt){ setText($('hint'), txt); $('hint').classList.add('show'); clearTimeout(hintT); hintT = setTimeout(() => $('hint').classList.remove('show'), 9000); }
 function start(){
   initAudio();
-  if (!started) hint(net.on ? '마음껏 굴러다녀요. 부딪히면 서로 튕겨 나가요.' : '굴릴수록 커져요. 커지면 나무도 넘길 수 있어요.');
+  if (!started) hint(net.on ? '세게 들이받으면 점수를 뺏어요. 1등을 노리면 두 배!' : '굴릴수록 커져요. 커지면 나무도 넘길 수 있어요.');
   playing = true; paused = false; started = true;
   document.body.classList.add('playing'); $('veil').classList.add('off'); $('hud').classList.add('on');
 }
@@ -1197,7 +1199,8 @@ const net = createNet({
   },
   state(k, s){ if (names.has(k)) other(k).push(s); },
   joined(near){ enterRoom(near); },
-  bump(f, vx, vz){ const o = others.get(f), c = v => Math.max(-24, Math.min(24, v)); if (o && time >= o.cool){ o.cool = time + .45; hit(c(vx), c(vz), o); } },
+  bump(f, vx, vz){ const o = others.get(f), c = v => Math.max(-24, Math.min(24, v)); if (o && time >= o.cool){ o.cool = time + .45; referee(f, o); hit(c(vx), c(vz), o); } },
+  loot(f, p){ takePoints(-p, f); },
   take(key, ang, live){
     if (taken.has(key)) return; taken.add(key); worldDirty = true;
     const o = live && obstacles.find(v => v.key === key); if (o) breakFx(o, Math.sin(ang), Math.cos(ang));
@@ -1232,10 +1235,12 @@ function other(k){
   let o = others.get(k); if (o) return o;
   const m = new THREE.Mesh(otherGeo, snowMat.clone()); m.material.color.set(0xf4f7fd).lerp(new THREE.Color(COLORS[k]), .22); m.castShadow = m.receiveShadow = true; m.visible = false; scene.add(m);
   const tag = document.createElement('div'), i = document.createElement('i'), n = document.createElement('span'); i.style.background = COLORS[k]; tag.append(i, n); $('tags').appendChild(tag);
-  o = {k, m, tag, n, x:0, y:0, z:0, vx:0, vz:0, vy:0, r:1, rr:1, ground:1, away:0, score:0, s:null, at:0, cool:0, st:0,
+  o = {k, m, tag, n, x:0, y:0, z:0, vx:0, vz:0, vy:0, r:1, rr:1, ground:1, away:0, score:0, s:null, at:0, cool:0, st:0, past:[],
     push(s){
       const far = !o.s || Math.hypot(s[0]-o.x, s[2]-o.z) > 25;
-      o.s = s; o.at = performance.now(); o.vx = s[3]; o.vz = s[4]; o.r = Math.max(.8, Math.min(RMAX, s[5])); o.score = Math.max(0, Math.floor(s[9])); o.ground = s[6]; o.away = s[7]; o.vy = s[8];
+      o.s = s; o.at = performance.now();
+      o.past = o.past.filter(v => o.at - v.at < 600); o.past.push({at:o.at, vx:o.vx, vz:o.vz});
+      o.vx = s[3]; o.vz = s[4]; o.r = Math.max(.8, Math.min(RMAX, s[5])); o.score = Math.max(0, Math.floor(s[9])); o.ground = s[6]; o.away = s[7]; o.vy = s[8];
       if (far){ o.x = s[0]; o.y = s[1]; o.z = s[2]; o.rr = o.r; m.visible = true; }
     }};
   others.set(k, o); return o;
@@ -1296,12 +1301,38 @@ function bumpOthers(){
     P.x += nx*need*.5; P.z += nz*need*.5;
     const close = -((P.vx-o.vx)*nx + (P.vz-o.vz)*nz);
     if (close < 1.5 || time < o.cool) return;
-    o.cool = time + .45;
+    o.cool = time + .45; referee(k, o);
     const ma = P.r*P.r, mb = o.r*o.r, j = (1.8*close + 3)/(1/ma + 1/mb), va = Math.min(24, j/ma), vb = Math.min(24, j/mb);
-    net.bump(k, -nx*vb, -nz*vb);
+    net.sync(); net.bump(k, -nx*vb, -nz*vb);
     hit(nx*va, nz*va, o);
   });
 }
+// 점수 뺏기. 둘 중 자리 번호가 작은 쪽만 판정해서 두 번 계산되지 않게 한다
+const guard = new Map();   // 자리 -> 이 시각까지는 뺏기지 않음
+function referee(k, o){
+  if (net.slot > k) return;
+  const dx = P.x-o.x, dz = P.z-o.z, d = Math.hypot(dx, dz) || .01, nx = dx/d, nz = dz/d;
+  // 상대가 먼저 알아챘으면 이미 튕긴 속도가 와 있을 수 있어, 방금 전 속도까지 본다
+  const now = performance.now(), theirs = Math.max(o.vx*nx + o.vz*nz, ...o.past.filter(v => now - v.at < 600).map(v => v.vx*nx + v.vz*nz));
+  const win = judge(-(P.vx*nx + P.vz*nz), theirs);
+  if (!win) return;
+  const loser = win > 0 ? k : net.slot;
+  if (time < (guard.get(loser) || 0)) return;
+  const score = loser === k ? o.score : run.score, all = [run.score]; others.forEach(v => all.push(v.score));
+  const n = loot(score, score >= Math.floor(Math.max(...all)));
+  if (n <= 0) return;
+  guard.set(loser, time + 3);
+  // 상대에게 알려진 뒤에만 내 점수를 바꾼다
+  net.loot(k, win*n).then(() => takePoints(win*n, k), () => guard.delete(loser));
+}
+function takePoints(p, k){
+  if (!net.on || !p) return;
+  const name = names.get(k) || '누군가', d = Math.max(p, -Math.floor(run.score));
+  run.score += d; run.loot = (run.loot || 0) + d;
+  if (p > 0) toast(`${name}에게서 ${fmt(p)}점 뺏었어요!`);
+  else { toast(`${name}에게 ${fmt(-p)}점 뺏겼어요`); grow(-P.rt*.08); burst(P.x, P.y, P.z, 60, 4.5, .6); }
+}
+
 function breakFx(o, dx, dz){
   const gy = height(o.x, o.z);
   if (o.kind === 'gift') burst(o.x, gy + .8, o.z, 70, 5, .4);
@@ -1626,7 +1657,7 @@ function startAccount(){
   account = createAccount({
     read: () => save, adopt,
     user(name){ who = name; setText($('login'), name === null ? '구글로 로그인' : '로그아웃'); $('login').disabled = false; acctLine(name === null ? '' : '계정 기록을 불러오는 중'); },
-    failed(){ acctLine('계정 기록을 아직 못 불러왔어요. 다시 시도할게요.'); }
+    failed(){ acctLine('계정 저장에 아직 닿지 않아요. 기록은 이 기기에 남아 있고, 다시 시도할게요.'); }
   });
   $('login').hidden = false;
   $('login').onclick = async () => {
