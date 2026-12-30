@@ -1,6 +1,6 @@
-// 순위, 친구, 프로필, 이름, 신고 화면. 이름은 남이 쓴 글이므로 항상 textContent로만 넣는다
+// 순위, 친구, 프로필, 이름, 신고, 로그인, 공지, 문의 화면. 이름은 남이 쓴 글이므로 항상 textContent로만 넣는다
 import { weekId, leftText, agoText } from './week.js';
-import { topOf, nameError, isBad } from './shared.js';
+import { topOf, nameError, idError, pwError, isBad } from './shared.js';
 
 const $ = id => document.getElementById(id);
 const REASONS = ['', '욕설이나 혐오', '성적인 말', '다른 사람 사칭', '그 밖의 문제'];
@@ -14,7 +14,7 @@ const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (c
 const btn = (cls, text, fn, label) => { const b = el('button', cls, text); b.type = 'button'; if (label) b.setAttribute('aria-label', label); b.onclick = fn; return b; };
 const shown = n => !n || isBad(n) ? '이름 없는 눈덩이' : n;
 
-// g: { acc() 계정 | null, me() 로그인한 나 | null, score(), now(), fmt, open(view), back(), at() 지금 화면, note(글), login(), join(방), joinable(), save(), extra() 내 프로필에 덧붙일 글, suggest(), named() }
+// g: { acc() 계정 | null, me() 로그인한 나 | null, score(), now(), fmt, open(view), back(), at() 지금 화면, note(글), online(), google(), version(), join(방), joinable(), save(), extra() 내 프로필에 덧붙일 글, suggest(), named() }
 export function createSocial(g){
   const fmt = g.fmt, pts = n => fmt(n) + '점'; let turn = 0, who = null, armed = 0;
   const net = '연결이 잘 안 돼요. 인터넷을 확인하고 다시 해 주세요.';
@@ -22,7 +22,7 @@ export function createSocial(g){
   const act = fn => async e => { const b = e && e.currentTarget; if (b) b.disabled = true; try { await fn(); } catch(x) { g.note(net); } if (b) b.disabled = false; };
   const fill = (box, ...kids) => { box.textContent = ''; box.append(...kids.filter(Boolean)); };
   const loading = box => { if (!box.childNodes.length) fill(box, el('p', 'dim', '불러오는 중')); };
-  const loginCard = text => el('div', 'gate', el('p', '', text), btn('b', '구글로 로그인', g.login));
+  const loginCard = text => el('div', 'gate', el('p', '', text), btn('b', '로그인', login));
 
   /* ---- 순위 ---- */
   function row(kids, onclick, cls){ const b = onclick ? btn('row', '', onclick) : el('div', 'row'); b.append(...kids.filter(Boolean)); return el('li', cls || '', b); }
@@ -88,9 +88,10 @@ export function createSocial(g){
       if (!mine && p.rel === 'friend') kids.push(el('p', 'seen', dotLine(p)));
       kids.push(medals, el('dl', 'stats', stat('이번 주', pts(week)), stat('누적', pts(total)), stat('최고 기록', pts(best))));
       if (mine){
+        if (me.id) kids.push(el('p', 'dim', `로그인 아이디 ${me.id}`));
         g.extra().forEach(x => kids.push(el('p', 'dim', x)));
         kids.push(btn('b two', p.n ? '이름 바꾸기' : '이름 정하기', () => nameForm()));
-        if (me.admin) kids.push(btn('b two', '신고함 열기', inbox));
+        if (me.admin) kids.push(btn('b two', '받은 신고와 문의', inbox));
         kids.push(el('div', '', btn('t', '로그아웃', act(async () => { await a.signOut(); g.home(); })), eraseBtn(a)));
       } else {
         const done = fn => act(async () => { await fn(); await drawPerson(); });
@@ -134,12 +135,61 @@ export function createSocial(g){
   async function drawInbox(){
     const box = $('inboxL'), a = g.acc(), t = ++turn; loading(box);
     try {
-      const l = await a.reports(); if (t !== turn) return;
-      fill(box, l.length ? el('ul', 'list', ...l.map(r => el('li', 'case', el('b', '', r.n), el('small', '', `${r.count}명 신고 · ${r.reasons.map(x => REASONS[x]).join(', ')} · ${agoText(r.t, g.now())}`),
+      const [l, m] = await Promise.all([a.reports(), a.letters()]); if (t !== turn) return;
+      const mail = el('ul', 'list', ...m.map(r => el('li', 'case', el('b', '', KIND[r.k] || KIND[1]), el('small', '', `${shown(r.n)} · ${agoText(r.t, g.now())} · 버전 ${r.v}`), el('p', 'say', r.m), r.c ? el('p', 'say', '답장: ' + r.c) : null, r.a ? el('small', '', r.a) : null,
+        el('div', '', btn('t sm', '지우기', act(async () => { await a.discard(r.uid, r.slot); await drawInbox(); }), '이 문의 지우기')))));
+      fill(box, el('h3', '', `문의 ${m.length}건`), m.length ? mail : el('p', 'dim', '받은 문의가 없어요.'), el('h3', '', `이름 신고 ${l.length}건`), l.length ? el('ul', 'list', ...l.map(r => el('li', 'case', el('b', '', r.n), el('small', '', `${r.count}명 신고 · ${r.reasons.map(x => REASONS[x]).join(', ')} · ${agoText(r.t, g.now())}`),
         el('div', '', btn('s sm', '이름 지우기', act(async () => { await a.removeName(r.uid, r.n); await drawInbox(); }), r.n + ' 이름 지우기'), btn('t sm', '문제없음', act(async () => { await a.dismiss(r.uid); await drawInbox(); }), r.n + ' 문제없음'))))) : el('p', 'dim', '처리할 신고가 없어요.'));
     } catch(e) { if (t === turn) fill(box, el('p', 'dim', net)); }
   }
+
+  /* ---- 로그인 ---- */
+  let making = false;
+  function login(){ g.open('loginV'); mode(false); $('pwI').value = ''; $('idI').focus(); }
+  function mode(v){
+    making = v; const p = $('pwI'); $('loginH').textContent = v ? '계정 만들기' : '로그인'; $('loginB').textContent = v ? '계정 만들기' : '로그인'; $('loginB').disabled = false;
+    $('loginP').textContent = v ? '아이디와 비밀번호만 있으면 돼요. 비밀번호를 잊으면 되찾을 수 없으니 꼭 기억해 주세요.' : '기록을 지키고, 순위에 오르고, 친구를 만날 수 있어요.';
+    $('modeB').textContent = v ? '이미 계정이 있어요' : '처음이에요. 계정 만들기'; $('loginE').textContent = ''; p.setAttribute('autocomplete', v ? 'new-password' : 'current-password'); peek(false);
+  }
+  function peek(v){ $('pwI').type = v ? 'text' : 'password'; $('pwB').textContent = v ? '숨기기' : '보기'; $('pwB').setAttribute('aria-pressed', String(v)); $('pwB').setAttribute('aria-label', v ? '비밀번호 숨기기' : '비밀번호 보기'); }
+  $('modeB').onclick = () => { mode(!making); $('idI').focus(); }; $('pwB').onclick = () => peek($('pwI').type === 'password'); $('googleB').onclick = g.google;
+  $('idI').oninput = $('pwI').oninput = () => { $('loginE').textContent = ''; };
+  const WHY = {'auth/email-already-in-use':'이미 있는 아이디예요. 다른 아이디를 적어 주세요.', 'auth/weak-password':'너무 쉬운 비밀번호예요. 다르게 적어 주세요.', 'auth/too-many-requests':'여러 번 틀려서 잠깐 막혔어요. 몇 분 뒤에 다시 해 주세요.', 'auth/operation-not-allowed':'아이디 로그인을 아직 준비하고 있어요.'};
+  $('loginF').onsubmit = async e => {
+    e.preventDefault(); const id = $('idI').value.trim().toLowerCase(), pw = $('pwI').value, out = $('loginE'), b = $('loginB'), was = b.textContent;
+    const badId = idError(id), badPw = !pw ? '비밀번호를 적어 주세요.' : making ? pwError(pw, id) : '';
+    if (badId || badPw){ out.textContent = badId || badPw; $(badId ? 'idI' : 'pwI').focus(); return; }
+    b.disabled = true; b.textContent = making ? '만드는 중' : '로그인하는 중';
+    try { await g.online(); await (making ? g.acc().join(id, pw) : g.acc().enter(id, pw)); $('pwI').value = ''; return; }      // 기록을 읽고 나면 화면이 저절로 넘어간다
+    catch(x) { const c = String(x && x.code); out.textContent = WHY[c] || (/credential|wrong-password|user-not-found/.test(c) ? '아이디나 비밀번호가 맞지 않아요.' : net); }
+    b.disabled = false; b.textContent = was;
+  };
+
+  /* ---- 공지 ---- */
+  function news(items){
+    fill($('newsL'), ...items.map(n => { const p = n.d.split('-').map(Number), t = el('time', '', `${p[1]}월 ${p[2]}일`); t.setAttribute('datetime', n.d); return el('article', 'new', t, el('h3', '', n.t), el('ul', '', ...n.b.map(x => el('li', '', x)))); }));
+  }
+
+  /* ---- 문의 ---- */
+  const KIND = ['', '의견', '오류', '질문'], kind = () => +document.querySelector('[name=kind]:checked').value;
+  const askNote = () => { $('askN').textContent = '이메일은 답장할 때만 써요.' + (kind() === 2 ? ' 오류를 찾을 수 있게 브라우저 종류도 함께 보내요.' : ''); };
+  function ask(){ g.open('askV'); $('askE').textContent = ''; askNote(); }
+  document.querySelectorAll('[name=kind]').forEach(r => { r.onchange = askNote; });
+  $('askI').oninput = $('askC').oninput = () => { $('askE').textContent = ''; };
+  $('askF').noValidate = true;
+  $('askF').onsubmit = async e => {
+    e.preventDefault(); const text = $('askI').value.trim(), contact = $('askC').value.trim(), out = $('askE'), b = $('askS'), k = kind();
+    if (text.length < 2){ out.textContent = '내용을 적어 주세요.'; $('askI').focus(); return; }
+    if (contact && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact)){ out.textContent = '이메일 주소를 다시 확인해 주세요.'; $('askC').focus(); return; }
+    b.disabled = true; b.textContent = '보내는 중';
+    try {
+      await g.online(); const r = await g.acc().feedback({kind:k, text, contact, version:g.version(), agent:k === 2 ? navigator.userAgent : ''});
+      if (r === 'full') out.textContent = '하루에 다섯 번까지 보낼 수 있어요. 내일 다시 보내 주세요.';
+      else { $('askI').value = ''; if (g.at() === 'askV') g.back(); g.note('잘 받았어요. 보내 주셔서 고마워요.'); }
+    } catch(x) { out.textContent = net; }
+    b.disabled = false; b.textContent = '보내기';
+  };
   // 되돌아왔을 때와 친구·요청이 바뀌었을 때 지금 화면을 다시 그린다
   function refresh(){ const v = g.at(); if (v === 'friends') drawFriends(); else if (v === 'person' && who) drawPerson(); else if (v === 'rank') { turn++; rank(); } }
-  return {rank, friends, person, nameForm, refresh};
+  return {rank, friends, person, nameForm, refresh, login, news, ask};
 }

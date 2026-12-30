@@ -1,17 +1,20 @@
-// 구글 계정: 기록 저장, 이름, 주간 메달, 친구, 접속 표시, 신고. 자료 모양은 README의 "자료" 참고
-import { GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, deleteUser } from 'firebase/auth';
+// 계정(구글 또는 아이디): 기록 저장, 이름, 주간 메달, 친구, 접속 표시, 신고, 의견. 자료 모양은 README의 "자료" 참고
+import { GoogleAuthProvider, signInWithPopup, signInAnonymously, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged, deleteUser } from 'firebase/auth';
 import { ref, get, set, update, query, orderByKey, startAt, endAt, limitToFirst, runTransaction, onValue, onDisconnect, serverTimestamp } from 'firebase/database';
 import { firebase } from './net.js';
 import { parseRecord, newer, pickRecord } from './record.js';
 import { weekId, podium } from './week.js';
 import { nameKey, topOf } from './shared.js';
 
+// 아이디 로그인은 파이어베이스의 이메일 로그인을 쓴다. 진짜 메일 주소가 아니라 아이디에 우리 도메인을 붙인 것이다
+const MAIL = '@id.snow-roll.firebaseapp.com';
+
 const EVERY = 60000;   // 굴리는 동안 계정에 올리는 간격. 멈추거나 나갈 때는 바로 올린다
 
 // h: { read() 지금 기록, adopt(from, record) 고른 기록 적용, now() 서버 시각, offset(ms), changed(me) 로그인·이름·요청이 바뀜, failed() }
 export function createAccount(h){
   const {auth, db} = firebase(), R = p => ref(db, p), val = p => get(R(p)).then(s => s.val());
-  const me = {uid:'', name:'', ready:false, admin:false, friends:{}, asks:{}};
+  const me = {uid:'', id:'', name:'', ready:false, admin:false, friends:{}, asks:{}};
   let sent = '', sentAt = 0, retry = 0, subs = [], room = null;
   const week = () => 'w' + weekId(h.now());
 
@@ -76,7 +79,7 @@ export function createAccount(h){
   function unwatch(){ subs.forEach(f => f()); subs = []; }
   onAuthStateChanged(auth, user => {
     const id = user && !user.isAnonymous ? user.uid : ''; if (id && id === me.uid) return;
-    unwatch(); clearTimeout(retry); Object.assign(me, {uid:id, name:'', ready:false, admin:false, friends:{}, asks:{}}); sent = ''; sentAt = 0;
+    unwatch(); clearTimeout(retry); Object.assign(me, {uid:id, id:id && user.email && user.email.endsWith(MAIL) ? user.email.slice(0, -MAIL.length) : '', name:'', ready:false, admin:false, friends:{}, asks:{}}); sent = ''; sentAt = 0;
     h.changed(me); if (id) pull(id);
   });
 
@@ -135,6 +138,22 @@ export function createAccount(h){
   }
   const dismiss = uid => set(R('reports/' + uid), null);
 
+  /* ---- 의견 ---- */
+  // 한 사람이 하루 다섯 번까지. 칸 다섯 개를 돌려 쓰고, 하루가 지난 칸만 규칙이 받아 준다. 결과: 'ok' | 'full'
+  async function feedback(v){
+    await auth.authStateReady(); if (!auth.currentUser) await signInAnonymously(auth);
+    const id = auth.currentUser.uid, was = await val('feedback/' + id) || {}, k = [0, 1, 2, 3, 4].find(i => !was[i] || h.now() - was[i].t > 86500e3);
+    if (k === undefined) return 'full';
+    const o = {k:v.kind, m:v.text, v:v.version, t:T()}; if (v.contact) o.c = v.contact; if (v.agent) o.a = v.agent.slice(0, 200); if (me.name) o.n = me.name;
+    await set(R(`feedback/${id}/${k}`), o); return 'ok';
+  }
+  async function letters(){
+    const v = await val('feedback') || {}, l = [];
+    Object.keys(v).forEach(uid => Object.keys(v[uid]).forEach(k => { if (v[uid][k]) l.push(Object.assign({uid, slot:k}, v[uid][k])); }));
+    return l.sort((a, b) => b.t - a.t);
+  }
+  const discard = (uid, slot) => set(R(`feedback/${uid}/${slot}`), null);
+
   /* ---- 나가기 ---- */
   async function away(){ unwatch(); const p = R('presence/' + me.uid); await onDisconnect(p).cancel().catch(() => {}); await set(p, {o:false, t:T()}).catch(() => {}); }
   const within = (p, ms) => Promise.race([p, new Promise(r => setTimeout(r, ms))]);
@@ -149,8 +168,9 @@ export function createAccount(h){
     await deleteUser(user).catch(() => signOut(auth));   // 로그인한 지 오래면 구글 연결만 끊는다. 자료는 이미 지워졌다
   }
   return {
-    me, save, rename, search, person, befriend, decline, unfriend, report, reports, removeName, dismiss, signOut:out, erase,
+    me, save, rename, search, person, befriend, decline, unfriend, report, reports, removeName, dismiss, feedback, letters, discard, signOut:out, erase,
     signIn: () => signInWithPopup(auth, new GoogleAuthProvider()),
+    enter: (id, pw) => signInWithEmailAndPassword(auth, id + MAIL, pw), join: (id, pw) => createUserWithEmailAndPassword(auth, id + MAIL, pw),
     setRoom(r){ room = r; if (me.ready) set(R('presence/' + me.uid), here()).catch(() => {}); }
   };
 }

@@ -5,10 +5,12 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { newCode, cleanName, nameKey, nameError, isBad, rest, CODE_RE, READY as NET_READY, EXTRAP } from './shared.js';
-import { judge, loot } from './bump.js';
+import { newCode, cleanName, nameKey, nameError, isBad, rest, CODE_RE, READY as NET_READY } from './shared.js';
+import { createDuel, speed, LEADER, REVENGE, STREAK, SMALL, SHIELD } from './bump.js';
+import { turning, predict, sample, sweep } from './motion.js';
 import { weekId, addWeek, weekScore } from './week.js';
 import { createSocial } from './social.js';
+import { createNews } from './news.js';
 
 const $ = id => document.getElementById(id);
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -872,6 +874,17 @@ function burst(x, y, z, n, power, size){
   puffLive = 2.5; puffGeo.attributes.s.needsUpdate = true;
 }
 
+// 세게 부딪힌 자리에서 바닥을 따라 퍼지는 눈 고리
+function ring(x, y, z, n, power, size){
+  const p = puffGeo.attributes.position.array, s = puffGeo.attributes.s.array;
+  for (let k=0; k<n; k++){
+    const i = pnext = (pnext+1) % PUFF, a = k/n*6.283 + Math.random()*.1, u = .85 + Math.random()*.3;
+    p[i*3] = x + Math.cos(a)*.6; p[i*3+1] = y; p[i*3+2] = z + Math.sin(a)*.6;
+    pv[i*3] = Math.cos(a)*power*u; pv[i*3+1] = 1.4 + Math.random()*1.2; pv[i*3+2] = Math.sin(a)*power*u; plife[i] = .6 + Math.random()*.3; s[i] = size*(.6 + Math.random()*.8);
+  }
+  puffLive = 2.5; puffGeo.attributes.s.needsUpdate = true;
+}
+
 /* ================= 눈덩이 ================= */
 const R = 1;
 const ball = new THREE.Mesh(lumpySphere(R, 128, 96, .085), snowMat);
@@ -1072,6 +1085,8 @@ const sfx = {
   thud(v){ tone(120, 0, .35, .35*v, 'sine', 45); whoosh(.22*v, .45); },
   smash(){ tone(90, 0, .5, .35, 'sine', 40); whoosh(.5, 1, 1800); tone(660, .12, .6, .05); tone(990, .2, .6, .04); },
   bump(v){ tone(150, 0, .3, .4*v, 'sine', 55); tone(420, 0, .12, .1*v, 'triangle', 200); whoosh(.4*v, .5, 1600); },
+  slam(v){ tone(62, 0, .7, .5*v, 'sine', 28); tone(190, 0, .18, .22*v, 'triangle', 60); whoosh(.55*v, .9, 2200); whoosh(.3*v, .35, 5200); },
+  lose(){ [523, 440, 349].forEach((f, i) => tone(f, i*.11, .5, .08, 'triangle')); },
   tree(){ tone(70, 0, .6, .4, 'sine', 35); whoosh(.35, .9, 900); },
   goal(){ [784, 988, 1175, 1568].forEach((f, i) => tone(f, i*.09, .7, .09, 'triangle')); },
   jump(){ whoosh(.12, .25, 2400); },
@@ -1089,7 +1104,7 @@ const MAP = {KeyW:'u', ArrowUp:'u', KeyS:'d', ArrowDown:'d', KeyA:'l', ArrowLeft
 let jumpQ = 0;
 addEventListener('keydown', e => {
   if (e.code === 'Escape' && trail.length && !playing){ back(); return; }
-  if (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON' && !playing && (e.code === 'Space' || e.code === 'Enter')) return;
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'BUTTON' && !playing && (e.code === 'Space' || e.code === 'Enter')) return;
   if (!playing && !home()) { if (e.code === 'Escape' && started) togglePause(); return; }
   if (MAP[e.code]){ keys[MAP[e.code]] = 1; e.preventDefault(); if (!playing && ready && !e.repeat) start(); }
   else if (e.code === 'Space'){ e.preventDefault(); if (!playing && ready) start(); else jumpQ = .15; }
@@ -1151,7 +1166,12 @@ const DAY_LEN = 540;
 const hot = window.claude?.hot;
 hot?.snapshot?.(() => net.on ? {} : ({run, x:P.x, z:P.z, dayT}));
 
-function toast(txt){ const t = $('toast'); t.textContent = txt; t.classList.remove('show'); void t.offsetWidth; t.classList.add('show'); toastT = 1.7; }
+// sub: 작은 둘째 줄, big: 위에 크게 뜨는 점수 {n, p 세기}
+function toast(txt, sub, big){
+  const t = $('toast'); t.textContent = txt; t.classList.toggle('big', !!big);
+  if (big){ const b = document.createElement('b'); b.className = big.n > 0 ? '' : 'bad'; b.textContent = (big.n > 0 ? '+' : '−') + fmt(Math.abs(big.n)); b.style.fontSize = Math.round(34 + big.p*30) + 'px'; t.insertBefore(b, t.firstChild); }
+  if (sub){ const s = document.createElement('small'); s.textContent = sub; t.appendChild(s); } t.classList.remove('show'); void t.offsetWidth; t.classList.add('show'); toastT = sub ? 2.4 : 1.7;
+}
 function addScore(n){
   const w = save.week && save.week.w; save.total += n; save.week = addWeek(save.week, n, clock()); save.best = Math.max(save.best, save.week.s);
   if (w && w !== save.week.w && playing) toast('새로운 한 주가 시작됐어요');
@@ -1165,11 +1185,11 @@ function grow(d){
 /* ================= 메뉴 ================= */
 const SITE = 'https://jinyungstudio-source.github.io/snow-roll/';
 const embedded = !!window.claude || /claudeusercontent|claude\.ai/.test(location.hostname);   // 아티팩트 안에서는 직접 연결이 막힌다
-const VIEWS = ['home', 'together', 'room', 'rank', 'friends', 'person', 'nameV', 'report', 'inbox'], DEEP = VIEWS.slice(3);
+const VIEWS = ['home', 'together', 'room', 'rank', 'friends', 'person', 'nameV', 'report', 'inbox', 'loginV', 'newsV', 'askV'], DEEP = VIEWS.slice(3);
 let at = 'home', noteT = 0; const trail = [];   // 지금 화면과 되돌아갈 화면들
 function view(v){
   at = v; VIEWS.forEach(k => { $(k).hidden = k !== v; }); if (DEEP.indexOf(v) < 0) trail.length = 0;
-  $('veil').classList.toggle('deep', DEEP.indexOf(v) >= 0); $('veil').scrollTop = 0; note('');
+  $('veil').classList.toggle('deep', DEEP.indexOf(v) >= 0); $('veil').scrollTop = 0; note(''); $('top').hidden = v !== 'home';
 }
 function openView(v){ if (v === at) return; trail.push(at); const keep = trail.slice(); view(v); trail.splice(0, trail.length, ...keep); const h = $(v).querySelector('h2'); if (h) h.focus(); }
 function back(){ const v = trail.pop() || 'home', keep = trail.slice(); view(v); trail.splice(0, trail.length, ...keep); if (DEEP.indexOf(v) >= 0) social.refresh(); else recLine(); }
@@ -1188,9 +1208,9 @@ let hintT = 0;
 function hint(txt){ setText($('hint'), txt); $('hint').classList.add('show'); clearTimeout(hintT); hintT = setTimeout(() => $('hint').classList.remove('show'), 9000); }
 function start(){
   initAudio();
-  if (!started) hint(net.on ? '세게 들이받으면 점수를 뺏어요. 1등을 노리면 두 배!' : '굴릴수록 커져요. 커지면 나무도 넘길 수 있어요.');
+  if (!started) hint(net.on ? '더 빠른 쪽이 점수를 뺏어요. 세게 부딪힐수록 많이!' : '굴릴수록 커져요. 커지면 나무도 넘길 수 있어요.');
   playing = true; paused = false; started = true;
-  document.body.classList.add('playing'); $('veil').classList.add('off'); $('hud').classList.add('on');
+  document.body.classList.add('playing'); $('top').hidden = true; $('veil').classList.add('off'); $('hud').classList.add('on'); newsLine();
 }
 function togglePause(){
   if (!started) return;
@@ -1198,7 +1218,7 @@ function togglePause(){
   if (paused){
     if (!net.on) rollG?.gain.setTargetAtTime(0, ac.currentTime, .03);
     flush(true); recLine(); view(net.on ? 'room' : 'home'); setText($('lead'), '잠시 멈췄어요. 눈은 계속 내리고 있어요.');
-    document.body.classList.remove('playing'); $('veil').classList.remove('off'); $(net.on ? 'back' : 'go').focus();
+    document.body.classList.remove('playing'); $('veil').classList.remove('off'); newsLine(); $(net.on ? 'back' : 'go').focus();
   } else start();
 }
 $('go').onclick = $('back').onclick = e => { e.currentTarget.blur(); start(); };
@@ -1215,6 +1235,7 @@ function respawn(x, z, yaw, keep){
 }
 function place(x, z, yaw){
   Object.assign(P, {x, z, vx:0, vz:0, vy:0, ground:true, air:0}); P.y = groundY(x, z);
+  hist.length = 0; shieldT = net.on ? net.now() + 2000 : 0;      // 막 도착한 사람은 잠깐 보호한다
   camYaw = yaw; camTilt = 4.6; releasePointers(); worldDirty = true; trailRecenter(x, z, true);
   updateTiles(x, z, true); rebuildWorld(x, z);
   camPos.set(x + Math.sin(yaw)*12, P.y + 5, z + Math.cos(yaw)*12); camLook.set(x, P.y + 1, z);
@@ -1260,14 +1281,13 @@ const netH = {
   },
   state(k, s){ if (names.has(k)) other(k).push(s); },
   joined(near){ enterRoom(near); },
-  bump(f, vx, vz){ const o = others.get(f), c = v => Math.max(-24, Math.min(24, v)); if (o && time >= o.cool){ o.cool = time + .45; referee(f, o); hit(c(vx), c(vz), o); } },
-  loot(f, p){ takePoints(-p, f); },
+  hit(f, m){ if (others.has(f)) duel.receive(f, m); },
   take(key, ang, live){
     if (taken.has(key)) return; taken.add(key); worldDirty = true;
     const o = live && obstacles.find(v => v.key === key); if (o) breakFx(o, Math.sin(ang), Math.cos(ang));
   },
-  mine: () => [P.x, P.y, P.z, P.vx, P.vz, P.r, P.ground ? 1 : 0, document.hidden ? 1 : 0, P.vy, Math.floor(score())].map((v, i) => i === 5 ? Math.round(v*100)/100 : Math.round(v*10)/10),
-  near(){ let d = 1e9; others.forEach(o => { if (o.s && !o.away) d = Math.min(d, Math.hypot(o.x-P.x, o.z-P.z)); }); return d; }
+  mine(){ const t = hist.length ? hist[hist.length-1].t : net.now(), a = [P.x, P.y, P.z, P.vx, P.vz, P.r, P.ground ? 1 : 0, resting() ? 1 : shielded() ? 2 : 0, P.vy, Math.floor(score())].map(v => Math.round(v*100)/100); a.push(Math.round(t) % 1e7, ...turning(hist).map(v => Math.round(v*10)/10)); a.t = t; return a; },
+  near(){ let d = 1e9; others.forEach(o => { if (o.s && o.away !== 1) d = Math.min(d, Math.hypot(o.x-P.x, o.z-P.z)); }); return d; }
 };
 
 // 친구 가까이에 내려앉는다. 자리마다 방향이 달라 겹치지 않는다
@@ -1284,41 +1304,44 @@ function drawBoard(){
     const li = document.createElement('li'), p = {li, n:document.createElement('b'), i:document.createElement('i'), t:document.createElement('span'), v:document.createElement('em')};
     li.append(p.n, p.i, p.t, p.v); $('board').appendChild(li); boardRows.push(p);
   }
+  $('board').className = show.length ? '' : 'none';
   boardRows.forEach((p, i) => {
     const r = show[i]; p.li.hidden = !r; if (!r) return;
     setText(p.n, r.n); setText(p.t, names.get(r.k) || ''); setText(p.v, fmt(r.v)); p.i.style.background = COLORS[r.k]; p.li.className = r.k === net.slot ? 'me' : '';
   });
 }
 
-// 다른 사람의 눈덩이: 받은 위치를 속도로 조금 앞질러 부드럽게 따라간다
+// 다른 사람의 눈덩이: 받은 소식의 시각과 속도로 지금 있을 자리를 계산해 그린다
+const seat = p => p.air ? Math.max(height(p.x, p.z) + p.r*.6, p.y) : height(p.x, p.z) + p.r*.95 - .3;
 const otherGeo = lumpySphere(1, 64, 48, .085), oq = new THREE.Quaternion(), oax = new THREE.Vector3(), ov = new THREE.Vector3();
 function other(k){
   let o = others.get(k); if (o) return o;
   const m = new THREE.Mesh(otherGeo, snowMat.clone()); m.material.color.set(0xf4f7fd).lerp(new THREE.Color(COLORS[k]), .22); m.castShadow = m.receiveShadow = true; m.visible = false; scene.add(m);
   const tag = document.createElement('div'), i = document.createElement('i'), n = document.createElement('span'); i.style.background = COLORS[k]; tag.append(i, n); $('tags').appendChild(tag);
-  o = {k, m, tag, n, x:0, y:0, z:0, vx:0, vz:0, vy:0, r:1, rr:1, ground:1, away:0, score:0, s:null, at:0, cool:0, st:0, past:[],
+  o = {k, m, tag, n, x:0, y:0, z:0, vx:0, vz:0, r:1, rr:1, air:0, away:0, score:0, s:null, ex:0, ey:0, ez:0, was:null, hold:0, kmh:0, st:0,
     push(s){
-      const far = !o.s || Math.hypot(s[0]-o.x, s[2]-o.z) > 25;
-      o.s = s; o.at = performance.now();
-      o.past = o.past.filter(v => o.at - v.at < 600); o.past.push({at:o.at, vx:o.vx, vz:o.vz});
-      o.vx = s[3]; o.vz = s[4]; o.r = Math.max(.8, Math.min(RMAX, s[5])); o.score = Math.max(0, Math.floor(s[9])); o.ground = s[6]; o.away = s[7]; o.vy = s[8];
-      if (far){ o.x = s[0]; o.y = s[1]; o.z = s[2]; o.rr = o.r; m.visible = true; }
+      const n = {t:s[10], x:s[0], y:s[1], z:s[2], vx:s[3], vy:s[8], vz:s[4], r:Math.max(.8, Math.min(RMAX, s[5])), air:s[6] ? 0 : 1, ax:s[11], az:s[12]};
+      o.score = Math.max(0, Math.floor(s[9])); o.away = s[7];
+      if (n.t < o.hold) return;      // 방금 튕긴 상대의, 튕기기 전 소식
+      const p = predict(n, net.now());
+      if (!o.s || Math.hypot(p.x-o.x, p.z-o.z) > 25){ o.ex = o.ey = o.ez = 0; o.x = p.x; o.z = p.z; o.y = seat(p); o.rr = n.r; o.was = null; m.visible = true; }
+      else { o.ex = o.x - p.x; o.ez = o.z - p.z; o.ey = o.y - seat(p); }      // 예측이 어긋난 만큼은 짧게 나눠 바로잡는다
+      o.s = n;
     }};
   others.set(k, o); return o;
 }
-function removeOther(k){ const o = others.get(k); if (!o) return; scene.remove(o.m); o.m.material.dispose(); o.tag.remove(); others.delete(k); }
+function removeOther(k){ const o = others.get(k); if (!o) return; duel.forget(k); scene.remove(o.m); o.m.material.dispose(); o.tag.remove(); others.delete(k); }
 function updateOthers(dt){
   others.forEach(o => {
     if (!o.s) return;
-    const age = Math.min(EXTRAP, (performance.now() - o.at)/1000 + .04), e = 1 - Math.exp(-dt*13), px = o.x, pz = o.z;
-    const tx = o.s[0] + o.vx*age, tz = o.s[2] + o.vz*age;
-    o.x += (tx-o.x)*e; o.z += (tz-o.z)*e; o.rr += (o.r-o.rr)*Math.min(1, dt*5);
-    o.y += ((o.ground ? height(o.x, o.z) + o.rr*.95 - .3 : Math.max(height(o.x, o.z) + o.rr*.6, o.s[1] + o.vy*age - G/2*age*age)) - o.y)*Math.min(1, dt*18);
+    const p = predict(o.s, net.now()), e = Math.exp(-dt*12), px = o.x, pz = o.z;
+    o.was = {x:o.x, y:o.y, z:o.z}; o.ex *= e; o.ey *= e; o.ez *= e; o.vx = p.vx; o.vz = p.vz; o.vy = p.vy; o.air = p.air; o.r = p.r;
+    o.x = p.x + o.ex; o.z = p.z + o.ez; o.y = seat(p) + o.ey; o.rr += (o.r-o.rr)*Math.min(1, dt*5);
     const dx = o.x-px, dz = o.z-pz, d = Math.hypot(dx, dz);
     if (d > 1e-4){ oax.set(dz/d, 0, -dx/d); oq.setFromAxisAngle(oax, d/o.rr); o.m.quaternion.premultiply(oq); }
     o.m.position.set(o.x, o.y, o.z); o.m.scale.setScalar(o.rr);
     o.st += d;
-    if (o.st > .3 && o.ground){ o.st = 0; if (Math.abs(o.x-P.x) < 60 && Math.abs(o.z-P.z) < 60 && basin(o.x, o.z) < ICE) stamp(o.x, o.z, 1.1*o.rr, .5); }
+    if (o.st > .3 && !o.air){ o.st = 0; if (Math.abs(o.x-P.x) < 60 && Math.abs(o.z-P.z) < 60 && basin(o.x, o.z) < ICE) stamp(o.x, o.z, 1.1*o.rr, .5); }
   });
 }
 function drawTags(){
@@ -1328,7 +1351,7 @@ function drawTags(){
     o.tag.style.opacity = on ? 1 : 0;
     if (on) o.tag.style.transform = `translate(${((ov.x*.5+.5)*innerWidth).toFixed(1)}px,${((.5-ov.y*.5)*innerHeight).toFixed(1)}px) translate(-50%,-100%)`;
     const far = Math.hypot(o.x-P.x, o.z-P.z);
-    setText(o.n, `${names.get(k) || ''}${o.away ? ' · 자리 비움' : far > 60 ? ` · ${fmt(Math.round(far/10)*10)} m` : ''}`);
+    setText(o.n, `${names.get(k) || ''}${o.away === 1 ? ' · 쉬는 중' : o.away === 2 ? ' · 보호 중' : far <= 60 ? ` · ${o.kmh} km/h` : far > 60 ? ` · ${fmt(Math.round(far/10)*10)} m` : ''}`);
   });
 }
 const radar = $('radar'), rc = radar.getContext('2d');
@@ -1346,52 +1369,83 @@ function drawRadar(){
   others.forEach((o, i) => { if (o.s) dot(o.x, o.z, o.r, COLORS[i]); }); dot(P.x, P.z, P.r, '#fff', true);
 }
 
-// 부딪히기. 먼저 알아챈 쪽이 결과를 정해 상대에게 알리고, 둘 다 0.45초 동안은 다시 계산하지 않는다
-function hit(vx, vz, o){
-  P.vx += vx; P.vz += vz;
-  const p = Math.min(1, Math.hypot(vx, vz)/14), mx = (P.x+o.x)/2, mz = (P.z+o.z)/2;
-  burst(mx, P.y, mz, 30 + p*60, 3 + p*4, .55); sfx.bump(.35 + p*.65); if (!reduce) shake = Math.max(shake, p*.7);
-  if (p > .55 && P.ground){ P.vy = 2 + p*4; P.ground = false; P.air = 0; }
-}
+/* 부딪히기. 판정은 bump.js가 하고, 여기서는 튕기고 보여주고 점수를 옮긴다 */
+const hist = [];               // 내가 지나온 자리 1.5초
+const robbed = new Set();      // 나를 털어간 사람. 되갚으면 복수
+let shieldT = 0, idleT = 0, combo = 0, comboT = 0, punch = 0;
+const shielded = () => net.now() < shieldT;
+const resting = () => document.hidden || idleT > 1.2;      // 메뉴를 열어 두거나 다른 탭을 보면 부딪히지 않는다
+const snap = () => ({t:net.now(), x:P.x, y:P.y, z:P.z, vx:P.vx, vy:P.vy, vz:P.vz, r:P.r, air:P.ground ? 0 : 1, guard:shielded() ? 1 : 0});
+function record(dt){ idleT = playing ? 0 : idleT + dt; hist.push(snap()); while (hist.length > 2 && hist[0].t < hist[hist.length-1].t - 1500) hist.shift(); }
+function topScore(){ let m = Math.floor(score()); others.forEach(o => { m = Math.max(m, o.score); }); return m; }
+const duel = createDuel({
+  slot:() => net.slot, now:() => net.now(), send:(k, m) => net.hit(k, m), at:t => sample(hist, t),
+  info:k => { const v = Math.floor(score()); return {score:v, guard:shielded() ? 1 : 0, grudge:robbed.has(uids.get(k)) ? 1 : 0, streak:time < comboT ? combo : 0, top:v > 0 && v >= topScore() ? 1 : 0, away:resting()}; },
+  bounce, result:struck
+});
 function bumpOthers(){
+  const from = hist[hist.length-1], now = snap(); if (!from || resting()) return;
   others.forEach((o, k) => {
-    if (!o.s || !o.m.visible || o.away) return;
-    const dx = P.x-o.x, dz = P.z-o.z, dy = P.y-o.y, rr = P.r+o.rr, fl = Math.hypot(dx, dz) || .01;
-    if (dx*dx + dy*dy + dz*dz >= rr*rr) return;
-    const nx = dx/fl, nz = dz/fl, need = Math.sqrt(Math.max(0, rr*rr - dy*dy)) - fl;
-    P.x += nx*need*.5; P.z += nz*need*.5;
-    const close = -((P.vx-o.vx)*nx + (P.vz-o.vz)*nz);
-    if (close < 1.5 || time < o.cool) return;
-    o.cool = time + .45; referee(k, o);
-    const ma = P.r*P.r, mb = o.r*o.r, j = (1.8*close + 3)/(1/ma + 1/mb), va = Math.min(24, j/ma), vb = Math.min(24, j/mb);
-    net.sync(); net.bump(k, -nx*vb, -nz*vb);
-    hit(nx*va, nz*va, o);
+    if (!o.s || !o.m.visible || o.away === 1) return;
+    const R = P.r + o.r, was = o.was || o, u = sweep({x:from.x-was.x, y:from.y-was.y, z:from.z-was.z}, {x:P.x-o.x, y:P.y-o.y, z:P.z-o.z}, R); if (u < 0) return;
+    const mix = (a, b) => a + (b-a)*u, me = Object.assign({}, now, {t:mix(from.t, now.t), x:mix(from.x, P.x), y:mix(from.y, P.y), z:mix(from.z, P.z)});
+    const him = {x:mix(was.x, o.x), y:mix(was.y, o.y), z:mix(was.z, o.z), vx:o.vx, vy:o.vy, vz:o.vz, r:o.r, air:o.air};
+    if (-((me.vx-him.vx)*(me.x-him.x) + (me.vz-him.vz)*(me.z-him.z)) > 0 || me.air && me.vy < -3) duel.touch(k, me, him);
+    // 겹치지 않게 서로 반씩 물러난다
+    const dx = P.x-o.x, dz = P.z-o.z, dy = P.y-o.y, fl = Math.hypot(dx, dz) || .01, need = Math.sqrt(Math.max(0, R*R - dy*dy)) - fl;
+    if (need > 0){ P.x += dx/fl*need*.5; P.z += dz/fl*need*.5; }
   });
 }
-// 점수 뺏기. 둘 중 자리 번호가 작은 쪽만 판정해서 두 번 계산되지 않게 한다
-const guard = new Map();   // 자리 -> 이 시각까지는 뺏기지 않음
-function referee(k, o){
-  if (net.slot > k) return;
-  const dx = P.x-o.x, dz = P.z-o.z, d = Math.hypot(dx, dz) || .01, nx = dx/d, nz = dz/d;
-  // 상대가 먼저 알아챘으면 이미 튕긴 속도가 와 있을 수 있어, 방금 전 속도까지 본다
-  const now = performance.now(), theirs = Math.max(o.vx*nx + o.vz*nz, ...o.past.filter(v => now - v.at < 600).map(v => v.vx*nx + v.vz*nz));
-  const win = judge(-(P.vx*nx + P.vz*nz), theirs);
-  if (!win) return;
-  const loser = win > 0 ? k : net.slot;
-  if (time < (guard.get(loser) || 0)) return;
-  const had = loser === k ? o.score : score(), all = [score()]; others.forEach(v => all.push(v.score));
-  const n = loot(had, had > 0 && had >= Math.floor(Math.max(...all)));
-  if (n <= 0) return;
-  guard.set(loser, time + 3);
-  // 상대에게 알려진 뒤에만 내 점수를 바꾼다
-  net.loot(k, win*n).then(() => takePoints(win*n, k), () => guard.delete(loser));
+// 튕기기. 빠른 쪽은 밀고 지나가고, 느린 쪽은 멀리 날아간다. m과 a는 부딪힌 순간의 나와 상대
+function bounce(k, m, a){
+  const o = others.get(k), fl = Math.hypot(m.x-a.x, m.z-a.z) || .01, nx = (m.x-a.x)/fl, nz = (m.z-a.z)/fl;
+  const close = Math.max(0, -((m.vx-a.vx)*nx + (m.vz-a.vz)*nz)), drop = Math.max(0, (a.air ? -a.vy : 0), (m.air ? -m.vy : 0)), p = Math.min(1, Math.max(close, drop*1.4)/28);
+  const ma = m.r*m.r, mb = a.r*a.r, j = (1.8*close + 3 + drop*.6)/(1/ma + 1/mb), w = Math.max(-1, Math.min(1, (speed(m)-speed(a))/9));
+  const mine = Math.min(30, j/ma*(1 - .72*w)), his = Math.min(30, j/mb*(1 + .6*w));
+  P.vx += nx*mine; P.vz += nz*mine;
+  if (m.y - a.y > .5*(m.r+a.r)){ P.vy = 7 + p*4; P.ground = false; P.air = 0; }                  // 위에서 밟으면 통 튀어 오른다
+  else if (w < 0 && p > .3 && P.ground){ P.vy = 3 + p*6*-w; P.ground = false; P.air = 0; }      // 지면 붕 떠오른다
+  if (o && o.s){ o.hold = m.t; o.s = {t:m.t, x:a.x, y:a.y, z:a.z, vx:a.vx - nx*his, vy:a.vy, vz:a.vz - nz*his, r:a.r, air:0, ax:0, az:0}; const q = predict(o.s, net.now()); o.ex = o.x-q.x; o.ez = o.z-q.z; o.ey = 0; }
+  net.sync();
+  const mx = (m.x*a.r + a.x*m.r)/(m.r+a.r), mz = (m.z*a.r + a.z*m.r)/(m.r+a.r), my = (m.y+a.y)/2;
+  burst(mx, my, mz, 24 + p*90, 3 + p*5, .4 + p*.3); if (p > .35) ring(mx, height(mx, mz) + .4, mz, 30 + Math.round(p*40), 7 + p*11, .5 + p*.35);
+  if (p > .5) sfx.slam(p); else sfx.bump(.35 + p);
+  if (!reduce){ shake = Math.max(shake, .15 + p*.95); punch = Math.max(punch, p); }
 }
-function takePoints(p, k){
-  if (!net.on || !p) return;
-  const name = names.get(k) || '누군가', d = Math.max(p, -Math.floor(score()));
-  if (!d) return; save.week = addWeek(save.week, d, clock()); save.best = Math.max(save.best, save.week.s); hud();
-  if (p > 0) { toast(`${name}에게서 ${fmt(d)}점 뺏었어요!`); sfx.goal(); }
-  else { toast(`${name}에게 ${fmt(-d)}점 뺏겼어요`); grow(-P.rt*.08); burst(P.x, P.y, P.z, 60, 4.5, .6); }
+// 결과. 상대와 나에게 똑같은 점수가 적용된다
+const HOW = {head:'정면으로 쾅!', side:'옆구리 쾅!', rear:'뒤에서 쾅!', slam:'위에서 내려찍기!'};
+function struck(k, r){
+  if (!net.on) return;
+  const o = others.get(k), id = uids.get(k), who = names.get(k) || '누군가', km = v => Math.round(v*3.6), vs = `${km(r.me)} 대 ${km(r.them)} km/h`;
+  if (!r.win){ if (r.power > .3) toast('막상막하! 점수는 그대로예요', vs); return; }
+  if (r.bits & SHIELD){ if (r.win > 0) toast(`${who} 님은 잠깐 보호받고 있어요`); return; }
+  const d = r.win > 0 ? r.n : -Math.min(r.n, Math.floor(score())); if (!d) return;
+  save.week = addWeek(save.week, d, clock()); save.best = Math.max(save.best, save.week.s); hud();
+  if (d > 0){
+    combo = time < comboT ? combo + 1 : 1; comboT = time + 15; robbed.delete(id); shieldT = 0; grow(.03 + r.power*.12); boost(.1 + r.power*.3);
+    const why = r.bits & REVENGE ? '복수 성공!' : r.bits & LEADER && others.size > 1 ? '1등을 잡았어요!' : r.bits & SMALL ? '작은 고추가 맵다!' : r.bits & STREAK ? `${combo}번 연속!` : HOW[r.kind];
+    toast(`${why} ${who}에게서 뺏었어요`, vs, {n:d, p:r.power}); sfx.goal();
+  } else {
+    combo = 0; robbed.add(id); shieldT = net.now() + 3000; grow(-P.rt*(.03 + r.power*.15));
+    toast(`${who}에게 뺏겼어요`, `${vs} · 되갚으면 1.5배`, {n:d, p:r.power}); sfx.lose();
+  }
+  if (o) spill(d > 0 ? o : P, d > 0 ? P : o, r.power);
+}
+// 뺏긴 눈이 뭉치로 튀어나와 뺏은 쪽으로 빨려 간다
+const CHUNK = 36, chunkMesh = new THREE.InstancedMesh(lumpySphere(1, 14, 10, .2), snowMat, CHUNK), chunks = [];
+chunkMesh.count = 0; chunkMesh.visible = false; chunkMesh.frustumCulled = false; chunkMesh.castShadow = true; scene.add(chunkMesh);
+function spill(from, to, p){
+  const n = Math.round(6 + p*20);
+  for (let i=0; i<n; i++){ if (chunks.length >= CHUNK) chunks.shift(); const a = Math.random()*6.283, v = 3 + Math.random()*5; chunks.push({x:from.x, y:from.y + .4, z:from.z, vx:Math.cos(a)*v, vy:4 + Math.random()*6, vz:Math.sin(a)*v, s:.12 + Math.random()*(.12 + p*.2), a:0, w:.35 + Math.random()*.35, to, sp:Math.random()*6}); }
+}
+function updateChunks(dt){
+  if (!chunks.length){ chunkMesh.visible = false; return; }
+  for (let i=chunks.length-1; i>=0; i--){
+    const c = chunks[i]; c.a += dt;
+    if (c.a < c.w){ c.vy -= 16*dt; c.x += c.vx*dt; c.y = Math.max(height(c.x, c.z) + c.s, c.y + c.vy*dt); c.z += c.vz*dt; }
+    else { const k = Math.min(1, dt*(4 + (c.a-c.w)*26)); c.x += (c.to.x-c.x)*k; c.y += (c.to.y-c.y)*k; c.z += (c.to.z-c.z)*k; if (Math.hypot(c.to.x-c.x, c.to.y-c.y, c.to.z-c.z) < .7 || c.a > 2) chunks.splice(i, 1); }
+  }
+  chunks.forEach((c, i) => setInst(chunkMesh, i, c.x, c.y, c.z, c.sp + c.a*5, c.s, c.a*7)); chunkMesh.count = chunks.length; chunkMesh.visible = chunks.length > 0; chunkMesh.instanceMatrix.needsUpdate = true;
 }
 
 function breakFx(o, dx, dz){
@@ -1459,9 +1513,9 @@ $('invite').onclick = $('copy').onclick = e => { e.currentTarget.blur(); share(e
 
 const el = {sc:$('sc'), sub:$('sub'), mult:$('mult')};
 function hud(){
-  setText(el.sc, fmt(score())); setText(el.sub, `지름 ${(P.r*2).toFixed(2)} m`);
+  setText(el.sc, fmt(score())); setText(el.sub, `지름 ${(P.r*2).toFixed(2)} m${net.on ? ` · ${Math.round(Math.hypot(P.vx, P.vz)*3.6)} km/h` : ''}`);
   const m = mult(); setText(el.mult, `×${m.toFixed(1)}`); el.mult.classList.toggle('hot', m >= 2);
-  if (net.on){ roomLine(); drawBoard(); drawRadar(); }
+  if (net.on){ roomLine(); drawBoard(); drawRadar(); others.forEach(o => { o.kmh = Math.round(Math.hypot(o.vx, o.vz)*3.6); }); }
 }
 
 /* ================= 물리 ================= */
@@ -1621,8 +1675,9 @@ function frameLoop(now){
   requestAnimationFrame(frameLoop);
   const raw = now - prev; prev = now;
   const dt = Math.max(0, Math.min(.05, raw/1000)); time += dt; frame++;
-  const sp = paused && !net.on ? 0 : step(dt);
   if (net.on) updateOthers(dt);
+  const sp = paused && !net.on ? 0 : step(dt);
+  if (net.on) record(dt); updateChunks(dt);
   updateFalling(dt);
 
   // 시간 흐름
@@ -1660,6 +1715,7 @@ function frameLoop(now){
   if (shake > 0){ camera.position.x += (Math.random()-.5)*shake*.6; camera.position.y += (Math.random()-.5)*shake*.6; shake = Math.max(0, shake - dt*2.5); }
   camera.lookAt(camLook);
   const fov = 54 + Math.min(1.8, sp/MAX)*7;
+  if (punch > 0){ camera.fov += punch*dt*70; punch = Math.max(0, punch - dt*7); }      // 쾅 하는 순간 시야가 확 넓어졌다 돌아온다
   if (Math.abs(camera.fov - fov) > .05){ camera.fov += (fov - camera.fov)*Math.min(1, dt*3); camera.updateProjectionMatrix(); }
 
   camera.updateMatrixWorld();
@@ -1729,9 +1785,9 @@ const accH = {
     persist(); hud();
   },
   changed(m){
-    setText($('meB'), !m.uid ? '로그인' : m.ready ? '내 정보' : '불러오는 중'); $('dot').hidden = !Object.keys(m.asks).some(k => !m.friends[k]);
+    setText($('meT'), !m.uid ? '로그인' : m.ready ? '내 정보' : '불러오는 중'); $('dot').hidden = !Object.keys(m.asks).some(k => !m.friends[k]);
     if (m.uid) note(''); recLine();
-    if (m.ready && !wasIn){ wasIn = true; if (!m.name && !playing && (at === 'home' || DEEP.indexOf(at) >= 0)) social.nameForm(save.named ? '쓰던 이름은 더 이상 쓸 수 없어요. 새 이름을 정해 주세요.' : ''); else if (DEEP.indexOf(at) >= 0) social.refresh(); return; }
+    if (m.ready && !wasIn){ wasIn = true; if (at === 'loginV') back(); if (!m.name && !playing && (at === 'home' || DEEP.indexOf(at) >= 0)) social.nameForm(save.named ? '쓰던 이름은 더 이상 쓸 수 없어요. 새 이름을 정해 주세요.' : ''); else if (DEEP.indexOf(at) >= 0) social.refresh(); return; }
     if (!m.uid) wasIn = false;
     if (at === 'friends') social.refresh();
   },
@@ -1739,23 +1795,37 @@ const accH = {
 };
 // 앱 안 브라우저에서는 구글이 로그인을 막는다
 const IN_APP = /KAKAOTALK|Instagram|FBAN|FBAV|NAVER\(inapp|\bLine\/|; wv\)/i.test(navigator.userAgent);
-async function login(){
-  if (IN_APP){ note('이 앱 안에서는 구글 로그인이 막혀요. Chrome이나 Safari로 열어 주세요.'); return; }
-  $('meB').disabled = true;
+async function google(){
+  if (IN_APP){ note('이 앱 안에서는 구글 로그인이 막혀요. 아이디로 로그인하거나 Chrome, Safari로 열어 주세요.'); return; }
+  $('googleB').disabled = true;
   try { await online(); await account.signIn(); }
   catch(e) {
     const c = e && e.code;
     if (c !== 'auth/popup-closed-by-user' && c !== 'auth/cancelled-popup-request') note(c === 'auth/popup-blocked' ? '팝업이 막혔어요. 팝업을 허용하고 다시 눌러 주세요.' : c === 'auth/operation-not-allowed' || c === 'auth/unauthorized-domain' || c === 'auth/configuration-not-found' ? '로그인 설정이 아직 끝나지 않았어요.' : '로그인하지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.');
   }
-  $('meB').disabled = false;
+  $('googleB').disabled = false;
 }
 const social = createSocial({
-  acc: () => account, me, score, total: () => save.total, best: () => save.best, now: clock, fmt, open: openView, back, at: () => at, note, login, wipe,
+  acc: () => account, me, score, total: () => save.total, best: () => save.best, now: clock, fmt, open: openView, back, at: () => at, note, online, google, version: () => news.version, wipe,
   home(){ view('home'); recLine(); }, join: code => { view('together'); connect(code); }, joinable: () => !net.on && !embedded,
   extra: () => [foundText(), `굴린 거리 ${fmt(save.totalDist)} m`].filter(Boolean), suggest: () => myName && !nameError(myName) ? myName : iceName(), named(){ save.named = 1; persist(); }
 });
 $('rankB').onclick = social.rank; $('friendB').onclick = social.friends;
-$('meB').onclick = () => { const m = me(); if (!m) login(); else if (m.ready) social.person(m.uid, m.name); };
+$('meB').onclick = () => { const m = me(); if (!m) social.login(); else if (m.ready) social.person(m.uid, m.name); };
+
+/* ================= 공지와 새 버전 ================= */
+let later = false;      // 굴리는 동안에는 알림을 닫아 둘 수 있다
+const news = createNews({fresh: !(save.total > 0), live: !embedded, changed(){ newsLine(); }});
+function newsLine(){
+  $('newsD').hidden = !news.unread; $('newsB').setAttribute('aria-label', news.unread ? '공지, 새 글 있음' : '공지');
+  const up = news.update && !(later && playing); $('up').hidden = !up; document.body.classList.toggle('upd', up);
+}
+$('newsB').onclick = () => { openView('newsV'); social.news(news.items); news.read(); };
+$('askB').onclick = () => social.ask(); $('askB').hidden = !NET_READY || embedded;
+$('upX').onclick = () => { later = true; $('up').hidden = true; document.body.classList.remove('upd'); $('upX').blur(); };
+// 기록을 남기고 새로 연다. 친구 방에 있었으면 주소에 방 코드가 남아 바로 다시 들어갈 수 있다
+$('upB').onclick = async () => { $('upB').disabled = true; const w = ms => new Promise(r => setTimeout(r, ms)); await Promise.race([flush(true), w(1500)]); if (net.on) await Promise.race([net.leave(), w(900)]); location.reload(); };
+newsLine();
 
 /* ================= 시작 ================= */
 function boot(d){
@@ -1767,7 +1837,7 @@ function boot(d){
   camPos.set(P.x + 6, P.y + 5, P.z + 12); camLook.set(P.x, P.y + 1, P.z);
   applyQuality();
   ready = true; window.__snowReady = true;
-  $('load').remove(); $('go').disabled = $('with').disabled = false; recLine(); hud();
+  $('load').remove(); $('top').hidden = at !== 'home'; $('go').disabled = $('with').disabled = false; recLine(); hud();
   const c = location.hash.slice(1).toUpperCase();
   if (NET_READY && !embedded && CODE_RE.test(c)){ toRoomForm(`친구 방 ${c}에 초대받았어요. 이름을 적고 들어가세요.`); $('codeIn').value = c; $('together').classList.add('invited'); }
   requestAnimationFrame(t => { prev = t; frameLoop(t); });

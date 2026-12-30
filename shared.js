@@ -4,7 +4,6 @@ import { CONFIG } from './firebase-config.js';
 export const EMU = location.hostname === 'localhost' && /[?&]emu\b/.test(location.search);   // 내 컴퓨터에서 시험할 때
 export const cfg = EMU ? {apiKey:'demo', authDomain:'demo-snow.firebaseapp.com', projectId:'demo-snow', databaseURL:'http://localhost:9000/?ns=demo-snow-default-rtdb'} : CONFIG;
 export const READY = !!cfg;
-export const EXTRAP = 1;   // 위치를 예측하는 최대 시간(초)
 export const CODE_RE = /^[A-HJKMNP-Z2-9]{5}$/;
 export function newCode(){
   const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', b = new Uint32Array(5); crypto.getRandomValues(b);
@@ -25,6 +24,15 @@ export function nameError(raw){
   if (tidy(s) !== s) return '한글, 영문, 숫자만 쓸 수 있어요.';
   if (RESERVED.test(k) || BAD.test(k)) return '쓸 수 없는 이름이에요. 다른 이름을 적어 주세요.';
   return '';
+}
+/* 아이디 로그인 */
+export function idError(s){
+  if (!/^[a-z0-9]+$/.test(s)) return '아이디는 영문 소문자와 숫자로 적어 주세요.';
+  return s.length < 4 || s.length > 16 ? '아이디는 4~16글자로 적어 주세요.' : '';
+}
+export function pwError(pw, id){
+  if (pw.length < 8) return '비밀번호는 여덟 글자 이상으로 적어 주세요.';
+  return pw === id || /^(.)\1+$/.test(pw) || /^(12345678|123456789|1234567890|password|qwertyui|qwertyuiop)$/i.test(pw) ? '너무 쉬운 비밀번호예요. 다르게 적어 주세요.' : '';
 }
 export const isBad = s => BAD.test(nameKey(s));
 

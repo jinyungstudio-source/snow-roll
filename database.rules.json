@@ -4,8 +4,8 @@
     ".write": false,
     "saves": {
       "$uid": {
-        ".read": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid",
-        ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid",
+        ".read": "auth!=null&&auth.token.firebase.sign_in_provider.matches(/^(google\\.com|password)$/)&&auth.uid===$uid",
+        ".write": "auth!=null&&auth.token.firebase.sign_in_provider.matches(/^(google\\.com|password)$/)&&auth.uid===$uid",
         ".validate": "newData.isString()&&newData.val().length<2000"
       }
     },
@@ -13,14 +13,14 @@
       ".read": "auth!=null&&query.orderByKey&&query.limitToFirst<=10",
       "$k": {
         ".read": true,
-        ".write": "(auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&(data.exists()?data.val()===auth.uid:true)&&(!newData.exists()||newData.val()===auth.uid))||(auth!=null&&root.child('admins/'+auth.uid).val()===true&&!newData.exists())",
+        ".write": "(auth!=null&&auth.token.firebase.sign_in_provider.matches(/^(google\\.com|password)$/)&&(data.exists()?data.val()===auth.uid:true)&&(!newData.exists()||newData.val()===auth.uid))||(auth!=null&&root.child('admins/'+auth.uid).val()===true&&!newData.exists())",
         ".validate": "newData.isString()&&!root.child('blocked/'+$k).exists()&&!$k.matches(/^(눈덩이|운영자|관리자|눈굴리기|admin|누군가|이름없음)$/)&&newData.parent().parent().child('profiles/'+auth.uid+'/n').val().toLowerCase().replace(' ','')===$k"
       }
     },
     "profiles": {
       "$uid": {
         ".read": "auth!=null",
-        ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid",
+        ".write": "auth!=null&&auth.token.firebase.sign_in_provider.matches(/^(google\\.com|password)$/)&&auth.uid===$uid",
         "n": {
           ".write": "auth!=null&&root.child('admins/'+auth.uid).val()===true&&!newData.exists()",
           ".validate": "newData.isString()&&newData.val().length>=2&&newData.val().length<=10&&newData.val().matches(/^[가-힣A-Za-z0-9]+( [가-힣A-Za-z0-9]+)*$/)&&newData.parent().parent().parent().child('names/'+newData.val().toLowerCase().replace(' ','')).val()===$uid&&(!data.exists()||data.val().toLowerCase().replace(' ','')===newData.val().toLowerCase().replace(' ','')||newData.parent().parent().parent().child('names/'+data.val().toLowerCase().replace(' ','')).val()!==$uid)"
@@ -46,7 +46,7 @@
           "s"
         ],
         "$uid": {
-          ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid&&$w==='w'+((now+291600000-((now+291600000)%604800000))/604800000)",
+          ".write": "auth!=null&&auth.token.firebase.sign_in_provider.matches(/^(google\\.com|password)$/)&&auth.uid===$uid&&$w==='w'+((now+291600000-((now+291600000)%604800000))/604800000)",
           ".validate": "newData.hasChildren(['n','s','t'])||(newData.hasChildren(['s','t'])&&data.child('n').exists())",
           "n": {
             ".write": "auth!=null&&root.child('admins/'+auth.uid).val()===true&&!newData.exists()",
@@ -67,7 +67,7 @@
     "awards": {
       "$w": {
         ".read": true,
-        ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&newData.exists()&&$w!=='w'+((now+291600000-((now+291600000)%604800000))/604800000)&&(newData.child('a/s').isNumber()?newData.child('a/s').val():0)+(newData.child('b/s').isNumber()?newData.child('b/s').val():0)+(newData.child('c/s').isNumber()?newData.child('c/s').val():0)>(data.child('a/s').isNumber()?data.child('a/s').val():0)+(data.child('b/s').isNumber()?data.child('b/s').val():0)+(data.child('c/s').isNumber()?data.child('c/s').val():0)",
+        ".write": "auth!=null&&auth.token.firebase.sign_in_provider.matches(/^(google\\.com|password)$/)&&newData.exists()&&$w!=='w'+((now+291600000-((now+291600000)%604800000))/604800000)&&(newData.child('a/s').isNumber()?newData.child('a/s').val():0)+(newData.child('b/s').isNumber()?newData.child('b/s').val():0)+(newData.child('c/s').isNumber()?newData.child('c/s').val():0)>(data.child('a/s').isNumber()?data.child('a/s').val():0)+(data.child('b/s').isNumber()?data.child('b/s').val():0)+(data.child('c/s').isNumber()?data.child('c/s').val():0)",
         ".validate": "newData.child('a').exists()&&(!newData.child('b').exists()||(newData.child('b/s').val()<=newData.child('a/s').val()&&newData.child('b/u').val()!==newData.child('a/u').val()))&&(!newData.child('c').exists()||(newData.child('b').exists()&&newData.child('c/s').val()<=newData.child('b/s').val()&&newData.child('c/u').val()!==newData.child('a/u').val()&&newData.child('c/u').val()!==newData.child('b/u').val()))",
         "a": {
           ".validate": "newData.hasChildren(['u','s'])",
@@ -113,9 +113,9 @@
     "medals": {
       "$uid": {
         ".read": "auth!=null",
-        ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid&&!newData.exists()",
+        ".write": "auth!=null&&auth.token.firebase.sign_in_provider.matches(/^(google\\.com|password)$/)&&auth.uid===$uid&&!newData.exists()",
         "$w": {
-          ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&(newData.exists()||(newData.parent().parent().parent().child('awards/'+$w).child('a/u').val()!==$uid&&newData.parent().parent().parent().child('awards/'+$w).child('b/u').val()!==$uid&&newData.parent().parent().parent().child('awards/'+$w).child('c/u').val()!==$uid))",
+          ".write": "auth!=null&&auth.token.firebase.sign_in_provider.matches(/^(google\\.com|password)$/)&&(newData.exists()||(newData.parent().parent().parent().child('awards/'+$w).child('a/u').val()!==$uid&&newData.parent().parent().parent().child('awards/'+$w).child('b/u').val()!==$uid&&newData.parent().parent().parent().child('awards/'+$w).child('c/u').val()!==$uid))",
           ".validate": "(newData.val()===1&&newData.parent().parent().parent().child('awards/'+$w).child('a/u').val()===$uid)||(newData.val()===2&&newData.parent().parent().parent().child('awards/'+$w).child('b/u').val()===$uid)||(newData.val()===3&&newData.parent().parent().parent().child('awards/'+$w).child('c/u').val()===$uid)"
         }
       }
@@ -123,7 +123,7 @@
     "presence": {
       "$uid": {
         ".read": "auth!=null&&(auth.uid===$uid||root.child('friends/'+$uid+'/'+auth.uid).exists())",
-        ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid",
+        ".write": "auth!=null&&auth.token.firebase.sign_in_provider.matches(/^(google\\.com|password)$/)&&auth.uid===$uid",
         ".validate": "newData.hasChildren(['o','t'])",
         "o": {
           ".validate": "newData.isBoolean()"
@@ -141,21 +141,21 @@
     },
     "friends": {
       "$uid": {
-        ".read": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid",
-        ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid&&!newData.exists()",
+        ".read": "auth!=null&&auth.token.firebase.sign_in_provider.matches(/^(google\\.com|password)$/)&&auth.uid===$uid",
+        ".write": "auth!=null&&auth.token.firebase.sign_in_provider.matches(/^(google\\.com|password)$/)&&auth.uid===$uid&&!newData.exists()",
         "$f": {
-          ".read": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$f",
-          ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&(auth.uid===$uid||(auth.uid===$f&&!newData.exists()))",
+          ".read": "auth!=null&&auth.token.firebase.sign_in_provider.matches(/^(google\\.com|password)$/)&&auth.uid===$f",
+          ".write": "auth!=null&&auth.token.firebase.sign_in_provider.matches(/^(google\\.com|password)$/)&&(auth.uid===$uid||(auth.uid===$f&&!newData.exists()))",
           ".validate": "newData.val()===now&&$f!==$uid&&root.child('profiles/'+$f).exists()"
         }
       }
     },
     "asks": {
       "$uid": {
-        ".read": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid",
-        ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&auth.uid===$uid&&!newData.exists()",
+        ".read": "auth!=null&&auth.token.firebase.sign_in_provider.matches(/^(google\\.com|password)$/)&&auth.uid===$uid",
+        ".write": "auth!=null&&auth.token.firebase.sign_in_provider.matches(/^(google\\.com|password)$/)&&auth.uid===$uid&&!newData.exists()",
         "$f": {
-          ".write": "auth!=null&&auth.token.firebase.sign_in_provider==='google.com'&&((auth.uid===$f&&(!newData.exists()||newData.parent().parent().parent().child('friends/'+$f+'/'+$uid).exists()))||(auth.uid===$uid&&!newData.exists()))",
+          ".write": "auth!=null&&auth.token.firebase.sign_in_provider.matches(/^(google\\.com|password)$/)&&((auth.uid===$f&&(!newData.exists()||newData.parent().parent().parent().child('friends/'+$f+'/'+$uid).exists()))||(auth.uid===$uid&&!newData.exists()))",
           ".validate": "newData.val()===now&&$f!==$uid&&root.child('profiles/'+$uid).exists()"
         }
       }
@@ -172,6 +172,40 @@
           },
           "r": {
             ".validate": "newData.isNumber()&&newData.val()>=1&&newData.val()<=4"
+          },
+          "t": {
+            ".validate": "newData.val()===now"
+          },
+          "$x": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "feedback": {
+      ".read": "auth!=null&&root.child('admins/'+auth.uid).val()===true",
+      "$uid": {
+        ".read": "auth!=null&&auth.uid===$uid",
+        "$k": {
+          ".write": "auth!=null&&((auth.uid===$uid&&newData.exists()&&(!data.exists()||now-data.child('t').val()>86400000))||(root.child('admins/'+auth.uid).val()===true&&!newData.exists()))",
+          ".validate": "$k.matches(/^[0-4]$/)&&newData.hasChildren(['k','m','v','t'])",
+          "k": {
+            ".validate": "newData.val()===1||newData.val()===2||newData.val()===3"
+          },
+          "m": {
+            ".validate": "newData.isString()&&newData.val().length>=2&&newData.val().length<=500"
+          },
+          "c": {
+            ".validate": "newData.isString()&&newData.val().length<=80"
+          },
+          "n": {
+            ".validate": "newData.isString()&&newData.val().length<=10"
+          },
+          "a": {
+            ".validate": "newData.isString()&&newData.val().length<=200"
+          },
+          "v": {
+            ".validate": "newData.isNumber()"
           },
           "t": {
             ".validate": "newData.val()===now"
@@ -228,23 +262,23 @@
             ".write": "auth!=null&&!newData.exists()&&(root.child('rooms/'+$r+'/p/0/u').val()===auth.uid||root.child('rooms/'+$r+'/p/1/u').val()===auth.uid||root.child('rooms/'+$r+'/p/2/u').val()===auth.uid||root.child('rooms/'+$r+'/p/3/u').val()===auth.uid||root.child('rooms/'+$r+'/p/4/u').val()===auth.uid||root.child('rooms/'+$r+'/p/5/u').val()===auth.uid||root.child('rooms/'+$r+'/p/6/u').val()===auth.uid||root.child('rooms/'+$r+'/p/7/u').val()===auth.uid)",
             "$id": {
               ".write": "auth!=null&&(root.child('rooms/'+$r+'/p/0/u').val()===auth.uid||root.child('rooms/'+$r+'/p/1/u').val()===auth.uid||root.child('rooms/'+$r+'/p/2/u').val()===auth.uid||root.child('rooms/'+$r+'/p/3/u').val()===auth.uid||root.child('rooms/'+$r+'/p/4/u').val()===auth.uid||root.child('rooms/'+$r+'/p/5/u').val()===auth.uid||root.child('rooms/'+$r+'/p/6/u').val()===auth.uid||root.child('rooms/'+$r+'/p/7/u').val()===auth.uid)",
-              ".validate": "$k.matches(/^[0-7]$/)&&newData.hasChildren(['f','x','z'])",
+              ".validate": "$k.matches(/^[0-7]$/)&&newData.hasChildren(['f','m'])",
               "f": {
-                ".validate": "newData.isNumber()&&newData.val()>=-7&&newData.val()<=7"
+                ".validate": "newData.isNumber()&&newData.val()>=0&&newData.val()<=7&&root.child('rooms/'+$r+'/p/'+newData.val()+'/u').val()===auth.uid"
               },
-              "x": {
-                ".validate": "newData.isNumber()&&newData.val()>=-30&&newData.val()<=30"
-              },
-              "z": {
-                ".validate": "newData.isNumber()&&newData.val()>=-30&&newData.val()<=30"
-              },
-              "p": {
-                ".validate": "newData.isNumber()&&newData.val()>=-1000&&newData.val()<=1000"
+              "m": {
+                ".validate": "newData.isString()&&newData.val().length<160&&newData.val().matches(/^[cv],[-0-9.,]+$/)"
               },
               "$y": {
                 ".validate": false
               }
             }
+          }
+        },
+        "c": {
+          "$k": {
+            ".write": "auth!=null&&$k.matches(/^[0-7]$/)&&(!newData.exists()||root.child('rooms/'+$r+'/p/'+$k+'/u').val()===auth.uid)",
+            ".validate": "newData.val()===now"
           }
         },
         "$o": {
