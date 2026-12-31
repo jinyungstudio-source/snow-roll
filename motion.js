@@ -17,7 +17,7 @@ export function predict(s, t){
 export const glide = (s, t) => { const d = (t - s.t)/1000; return Object.assign({}, s, {t, x:s.x + s.vx*d, y:s.y + s.vy*d, z:s.z + s.vz*d}); };
 export function sample(hist, t){
   const n = hist.length; if (!n || t < hist[0].t - 40) return null;
-  if (t >= hist[n-1].t) return glide(hist[n-1], Math.min(t, hist[n-1].t + 250));
+  if (n < 2 || t >= hist[n-1].t) return glide(hist[n-1], Math.min(t, hist[n-1].t + 250));
   let i = n-1; while (i > 0 && hist[i].t > t) i--;
   const a = hist[i], b = hist[i+1], u = Math.max(0, (t - a.t)/((b.t - a.t) || 1));
   return Object.assign({}, a, {t, x:a.x + (b.x-a.x)*u, y:a.y + (b.y-a.y)*u, z:a.z + (b.z-a.z)*u, r:a.r + (b.r-a.r)*u});

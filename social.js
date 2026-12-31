@@ -14,7 +14,7 @@ const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (c
 const btn = (cls, text, fn, label) => { const b = el('button', cls, text); b.type = 'button'; if (label) b.setAttribute('aria-label', label); b.onclick = fn; return b; };
 const shown = n => !n || isBad(n) ? '이름 없는 눈덩이' : n;
 
-// g: { acc() 계정 | null, me() 로그인한 나 | null, score(), now(), fmt, open(view), back(), at() 지금 화면, note(글), online(), google(), version(), join(방), joinable(), save(), extra() 내 프로필에 덧붙일 글, suggest(), named() }
+// g: { chat 채팅, acc() 계정 | null, me() 로그인한 나 | null, score(), now(), fmt, open(view), back(), at() 지금 화면, note(글), online(), google(), version(), join(방), joinable(), save(), extra() 내 프로필에 덧붙일 글, suggest(), named() }
 export function createSocial(g){
   const fmt = g.fmt, pts = n => fmt(n) + '점'; let turn = 0, who = null, armed = 0;
   const net = '연결이 잘 안 돼요. 인터넷을 확인하고 다시 해 주세요.';
@@ -75,12 +75,13 @@ export function createSocial(g){
   /* ---- 프로필 ---- */
   function person(uid, n){ who = {uid, n}; g.open('person'); $('personN').textContent = shown(n); $('personB').textContent = ''; return drawPerson(); }
   async function drawPerson(){
-    const box = $('personB'), a = g.acc(), me = g.me(), t = ++turn, uid = who.uid, rep = () => { g.open('report'); $('reportN').textContent = who.n; };
+    const box = $('personB'), a = g.acc(), me = g.me(), t = ++turn, uid = who.uid, rep = () => { g.open('report'); $('reportN').textContent = who.n; const s = g.chat.said(uid); $('reportC').textContent = s ? `최근 채팅 “${s}”도 함께 보내요.` : ''; };
+    const hush = () => { const b = btn('t', '', () => { g.chat.quiet(uid, !g.chat.hushed(uid)); name(); }), name = () => { b.textContent = g.chat.hushed(uid) ? '채팅 다시 보기' : '채팅 숨기기'; }; name(); return b; };
     loading(box);
     try {
       // 로그인하지 않은 사람끼리는 프로필이 없고 이름 신고만 할 수 있다
       const p = me ? await a.person(uid) : {exists:false}; if (t !== turn) return;
-      if (!p.exists){ fill(box, el('p', 'dim', me ? '로그인하지 않고 놀러 온 사람이에요.' : '로그인하면 프로필을 보고 친구로 추가할 수 있어요.'), who.n ? btn('t', '이름 신고하기', rep) : null); return; }
+      if (!p.exists){ fill(box, el('p', 'dim', me ? '로그인하지 않고 놀러 온 사람이에요.' : '로그인하면 프로필을 보고 친구로 추가할 수 있어요.'), who.n ? el('div', '', hush(), btn('t', '신고하기', rep)) : null); return; }
       const mine = p.rel === 'me'; if (p.n) who.n = p.n; $('personN').textContent = p.n ? shown(p.n) : mine ? '이름을 정해 주세요' : shown('');
       const week = mine ? Math.max(0, g.score()) : p.week, total = mine ? g.total() : p.total, best = mine ? g.best() : p.best;
       const stat = (k, v) => el('div', '', el('dt', '', k), el('dd', '', v));
@@ -99,7 +100,7 @@ export function createSocial(g){
         if (p.rel === 'none' && me.name) kids.push(btn('b', '친구 추가', done(() => a.befriend(uid))));
         if (p.rel === 'asked') kids.push(btn('b', '친구 요청 받기', done(() => a.befriend(uid))));
         if (p.rel === 'sent') kids.push(el('p', 'dim', '친구 요청을 보냈어요. 상대가 받으면 접속 시간도 보여요.'));
-        kids.push(el('div', '', p.rel === 'friend' || p.rel === 'sent' ? btn('t', p.rel === 'sent' ? '요청 취소' : '친구 끊기', done(() => a.unfriend(uid))) : null, p.n ? btn('t', '이름 신고하기', rep) : null));
+        kids.push(el('div', '', p.rel === 'friend' || p.rel === 'sent' ? btn('t', p.rel === 'sent' ? '요청 취소' : '친구 끊기', done(() => a.unfriend(uid))) : null, hush(), p.n ? btn('t', '신고하기', rep) : null));
       }
       fill(box, ...kids);
     } catch(e) { if (t === turn) fill(box, el('p', 'dim', '프로필을 불러오지 못했어요.'), btn('s', '다시 불러오기', drawPerson)); }
@@ -130,7 +131,7 @@ export function createSocial(g){
   };
 
   /* ---- 신고 ---- */
-  $('reportL').append(...[1, 2, 3, 4].map(r => btn('b two', REASONS[r], act(async () => { await g.acc().report(who.uid, who.n, r); g.back(); g.note('신고를 보냈어요. 확인하고 조치할게요.'); }))));
+  $('reportL').append(...[1, 2, 3, 4].map(r => btn('b two', REASONS[r], act(async () => { await g.acc().report(who.uid, who.n, r, g.chat.said(who.uid)); g.back(); g.note('신고를 보냈어요. 확인하고 조치할게요.'); }))));
   async function inbox(){ g.open('inbox'); await drawInbox(); }
   async function drawInbox(){
     const box = $('inboxL'), a = g.acc(), t = ++turn; loading(box);
@@ -138,8 +139,8 @@ export function createSocial(g){
       const [l, m] = await Promise.all([a.reports(), a.letters()]); if (t !== turn) return;
       const mail = el('ul', 'list', ...m.map(r => el('li', 'case', el('b', '', KIND[r.k] || KIND[1]), el('small', '', `${shown(r.n)} · ${agoText(r.t, g.now())} · 버전 ${r.v}`), el('p', 'say', r.m), r.c ? el('p', 'say', '답장: ' + r.c) : null, r.a ? el('small', '', r.a) : null,
         el('div', '', btn('t sm', '지우기', act(async () => { await a.discard(r.uid, r.slot); await drawInbox(); }), '이 문의 지우기')))));
-      fill(box, el('h3', '', `문의 ${m.length}건`), m.length ? mail : el('p', 'dim', '받은 문의가 없어요.'), el('h3', '', `이름 신고 ${l.length}건`), l.length ? el('ul', 'list', ...l.map(r => el('li', 'case', el('b', '', r.n), el('small', '', `${r.count}명 신고 · ${r.reasons.map(x => REASONS[x]).join(', ')} · ${agoText(r.t, g.now())}`),
-        el('div', '', btn('s sm', '이름 지우기', act(async () => { await a.removeName(r.uid, r.n); await drawInbox(); }), r.n + ' 이름 지우기'), btn('t sm', '문제없음', act(async () => { await a.dismiss(r.uid); await drawInbox(); }), r.n + ' 문제없음'))))) : el('p', 'dim', '처리할 신고가 없어요.'));
+      fill(box, el('h3', '', `문의 ${m.length}건`), m.length ? mail : el('p', 'dim', '받은 문의가 없어요.'), el('h3', '', `신고 ${l.length}건`), l.length ? el('ul', 'list', ...l.map(r => el('li', 'case', el('b', '', r.n), el('small', '', `${r.count}명 신고 · ${r.reasons.map(x => REASONS[x]).join(', ')} · ${agoText(r.t, g.now())}`), ...r.said.map(x => el('p', 'say', '채팅: ' + x)),
+        el('div', '', btn('s sm', '이름 지우기', act(async () => { await a.removeName(r.uid, r.n); await drawInbox(); }), r.n + ' 이름 지우기'), btn('s sm', '채팅 막기', act(async () => { await a.mute(r.uid); await drawInbox(); }), r.n + ' 채팅 막기'), btn('t sm', '문제없음', act(async () => { await a.dismiss(r.uid); await drawInbox(); }), r.n + ' 문제없음'))))) : el('p', 'dim', '처리할 신고가 없어요.'));
     } catch(e) { if (t === turn) fill(box, el('p', 'dim', net)); }
   }
 

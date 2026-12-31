@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { outcome, createDuel, speed, LEADER, REVENGE, SHIELD, SMALL, CAP } from '../bump.js';
+import { outcome, createDuel, speed, LEADER, REVENGE, SHIELD, SMALL, CAP, most } from '../bump.js';
 import { turning, predict, sample, sweep } from '../motion.js';
 
 const S = o => Object.assign({t:0, x:0, y:1, z:0, vx:0, vy:0, vz:0, r:1, air:0, guard:0, grudge:0, streak:0, top:0, score:1000}, o);
@@ -25,9 +25,34 @@ test('세게 부딪힐수록 많이 뺏고, 상황에 따라 더 커진다', () 
   assert.ok(l[0] < 90 && l[5] > 230, l.join());
   assert.ok(n(16, {}, {top:1}) > n(16)*1.4); assert.ok(n(16, {grudge:1}) > n(16)*1.4); assert.ok(n(16, {streak:2}) > n(16)*1.2); assert.ok(n(16, {}, {r:2}) > n(16)*1.3);
   assert.ok(outcome(S({vx:16, grudge:1}), S({x:2, r:2, top:1})).bits === (LEADER | REVENGE | SMALL));
-  assert.equal(n(26, {}, {score:5}), 5); assert.equal(n(26, {}, {score:1e6}), CAP); assert.equal(n(26, {}, {score:0}), 0);
+  assert.equal(n(26, {}, {score:5}), 5); assert.equal(n(26, {}, {score:0}), 0);
   assert.ok(n(30, {grudge:1, streak:3}, {top:1, r:2}) <= 600);
   const g = outcome(S({vx:20}), S({x:2, guard:1})); assert.equal(g.n, 0); assert.equal(g.bits, SHIELD);
+});
+test('점수가 아무리 커도 부딪힐 때마다 값이 다르다', () => {
+  const n = (v, had, a, b) => outcome(S(Object.assign({vx:v}, a)), S(Object.assign({x:2, score:had}, b))).n; let before = 0;
+  for (const had of [1e3, 1e4, 1e5, 5e5, 1e6]){
+    const l = [4, 8, 12, 16, 20, 26].map(v => n(v, had)), big = n(30, had, {grudge:1, streak:3}, {top:1, r:2});
+    console.log(`  상대 ${had.toLocaleString()}점: 약하게 ${l[0].toLocaleString()} / 보통 ${l[3].toLocaleString()} / 세게 ${l[5].toLocaleString()} / 보너스 모두 ${big.toLocaleString()}`);
+    for (let i=1; i<l.length; i++) assert.ok(l[i] > l[i-1]*1.05, l.join());
+    assert.ok(n(16, had, {}, {top:1}) > l[3]*1.4 && n(16, had, {grudge:1}) > l[3]*1.4 && n(16, had, {streak:2}) > l[3]*1.2);      // 보너스 차이도 남는다
+    assert.ok(big <= most(had) && big <= had*.6 && big < CAP); assert.ok(l[3] > before); before = l[3];
+  }
+  for (let h=1; h<3e6; h=Math.ceil(h*1.07)) assert.ok(most(h+1) >= most(h) && most(h) <= Math.max(10, h*.6 + 1) && n(30, h) <= h);
+});
+// 한 번 부딪힌 결과를 두 사람이 어떻게 받는지. old: 13판처럼 점수에 표시가 없는 사람, forge: 답을 고쳐 보내는 사람
+async function once(sa, sb, {old, forge} = {}){
+  const got = [], D = [], at = i => S({t:1000, x:i*2, vx:i ? -4 : 22, score:0});
+  for (const i of [0, 1]) D[i] = createDuel({slot:() => i, now:() => 1000, at:() => at(i), info:() => ({score:[sa, sb][i], guard:0, grudge:0, streak:0, top:0, away:0}), bounce(){}, result:(k, r) => { got[i] = r; },
+    send:(k, m) => { const p = m.split(','); if (old && m[0] === 'c') p[14] = Math.floor(p[14]); if (forge && m[0] === 'v') p[3] = forge; D[k].receive(i, p.join(',')); return Promise.resolve(); }});
+  D[old === 'b' || forge ? 1 : 0].touch(old === 'b' || forge ? 0 : 1, at(old === 'b' || forge ? 1 : 0), at(old === 'b' || forge ? 0 : 1));
+  for (let i=0; i<9; i++) await null; return got;
+}
+test('준 점수와 받은 점수가 같고, 옛 판이나 고친 답에도 안전하다', async () => {
+  for (const had of [5, 1e3, 1e5, 1e6]){ const [w, l] = await once(300, had); assert.equal(w.n, l.n); assert.ok(w.win === 1 && l.win === -1 && l.n <= had); if (had >= 1e5) assert.ok(w.n > 10000 || had === 1e5 && w.n > 5000, String(w.n)); }
+  for (const old of ['a', 'b']){ const [w, l] = await once(300, 1e6, {old}); assert.equal(w.n, 10000); assert.equal(l.n, 10000); }
+  const [, l] = await once(300, 1e5, {forge:'99999'}); assert.equal(l.n, most(1e5));
+  for (const had of [9000, 12000, 20000, 27000, 40000]){ const n = Math.min(10000, Math.round(had*.6)), [, o] = await once(300, had, {forge:String(n)}); assert.equal(o.n, n, had + '점'); }      // 옛 판이 정한 가장 큰 결과도 그대로 받는다
 });
 test('한 프레임에 지나쳐도 닿은 순간을 찾는다', () => {
   assert.ok(Math.abs(sweep({x:-5, y:0, z:0}, {x:5, y:0, z:0}, 2) - .3) < 1e-9);
@@ -91,3 +116,6 @@ for (const opt of [{lat:40, skew:8}, {lat:90, skew:15}, {lat:160, skew:25}])
     console.log(`  지연 ${opt.lat}ms: 점수가 오간 충돌 ${hits}, 무승부 ${draws}, 놓침 ${miss}, 상대 위치 오차(최대) 평균 ${(lag/600).toFixed(2)}m`);
     assert.ok(hits > 150); assert.equal(miss, 0, `놓친 충돌 ${miss}`);
   });
+test('막 도착해 기록이 하나뿐이어도 그 직전 시각을 찾는다', () => {
+  const h = [S({t:1000, x:5, vx:10})]; assert.ok(Math.abs(sample(h, 980).x - 4.8) < 1e-9); assert.ok(Math.abs(sample(h, 1010).x - 5.1) < 1e-9); assert.equal(sample(h, 900), null); assert.equal(sample([], 1000), null);
+});

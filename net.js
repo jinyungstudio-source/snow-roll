@@ -2,6 +2,7 @@
 // rooms/<방>/p/<자리>  {u 사용자, n 이름, s "x,y,z,vx,vz,r,땅,자리비움(2는 보호 중),vy,점수,시각,ax,az"}   끊기면 서버가 지운다
 // rooms/<방>/w/<키>    부수거나 주운 것 (값은 쓰러진 방향)
 // rooms/<방>/e/<자리>  그 사람에게 보낸 충돌 {f 보낸 자리, m 내용(bump.js)}
+// rooms/<방>/m/<자리>  그 사람이 방금 한 말 {u 사용자, m 글, t 시각}   자리마다 하나뿐이고 10초 뒤에 지운다
 // rooms/<방>/c/<자리>  서버와 시계를 맞추려고 쓰는 칸
 import { initializeApp, _addOrOverwriteComponent } from 'firebase/app';
 import { Component } from '@firebase/component';
@@ -31,10 +32,10 @@ export const nap = {ms:180000};
 
 export function firebase(){ init(); return {auth, db}; }
 
-// h: { status(s), roster(list), state(slot, arr), joined(near), hit(from, 내용), take(key, angle, live), mine(), near() 가장 가까운 사람까지 거리 }
+// h: { status(s), roster(list), state(slot, arr), joined(near), hit(from, 내용), say(자리, 사용자, 글), take(key, angle, live), mine(), near() 가장 가까운 사람까지 거리 }
 export function createNet(h){
   const net = {on:false, slot:-1, code:'', name:'', plaza:false, nap};
-  const people = new Map(); let subs = [], sent = null, sentS = null, sentT = 0, timer = 0, offset = 0, uid = '', live = false, last = '', room = null, gen = 0, solo = null, retryT = 0, tryN = 0, held = {code:'', k:-1}, want = '', beat = 0, stamp = 0, pings = [], pingT = 0;
+  const people = new Map(); let subs = [], sent = null, sentS = null, sentT = 0, timer = 0, offset = 0, uid = '', live = false, last = '', room = null, gen = 0, solo = null, retryT = 0, tryN = 0, held = {code:'', k:-1}, want = '', wipeT = 0, beat = 0, stamp = 0, pings = [], pingT = 0;
   const at = (...p) => child(room, p.join('/'));
   // 서버 시각. 두 사람의 시계가 맞아야 같은 순간을 견줄 수 있어서 직접 왕복 시간을 재서 맞춘다
   net.now = () => performance.now() + offset;
@@ -73,7 +74,7 @@ export function createNet(h){
       if (now[k] && !(now[k].u === uid && k === prefer)) continue;
       if (my !== tryN) return null;
       held = {code:net.code, k}; try { await set(at('p', k), {u:uid, n:net.name, s:h.mine().join(',')}); } catch(e) { continue; }
-      await onDisconnect(at('p', k)).remove(); await onDisconnect(at('c', k)).remove();
+      await onDisconnect(at('p', k)).remove(); await onDisconnect(at('c', k)).remove(); await onDisconnect(at('m', k)).remove().catch(() => {});
       return {k, empty, now};
     }
     return null;
@@ -90,7 +91,7 @@ export function createNet(h){
       }
       if (!got){ net.on = false; gen++; h.status('full'); return; }
       want = ''; if (got.empty && first) await Promise.all([remove(at('w')), remove(at('e'))]).catch(() => {});
-      await remove(at('e', got.k)).catch(() => {}); if (g !== gen) return;
+      await Promise.all(['e', 'm'].map(p => remove(at(p, got.k)).catch(() => {}))); if (g !== gen) return;
       net.slot = got.k; people.clear(); solo = null; last = ''; sent = sentS = null;
       const near = Object.keys(got.now).filter(k => +k !== got.k).map(k => parse(got.now[k] && got.now[k].s)).filter(Boolean)[0];
       if (first) h.joined(near ? [near[0], near[2]] : null);
@@ -103,12 +104,14 @@ export function createNet(h){
     } catch(e) { if (g === gen && my === tryN && net.on){ h.status('offline'); retryT = setTimeout(() => attempt(g), 4000); } }
   }
   function listen(g){
-    let loaded = false; const id = s => +s.key;
+    let loaded = false, heard = false; const id = s => +s.key, said = s => { const v = s.val(), p = people.get(id(s)); if (heard && id(s) !== net.slot && v && p && p.u === v.u) h.say(id(s), v.u, String(v.m)); };
     subs.push(
       onChildAdded(at('p'), s => put(id(s), s.val())), onChildChanged(at('p'), s => put(id(s), s.val())),
-      onChildRemoved(at('p'), s => { people.delete(id(s)); if (id(s) !== net.slot) roster(); }),
+      onChildRemoved(at('p'), s => { people.delete(id(s)); if (id(s) === net.slot) return; roster();
+        if (Math.min(...people.keys()) === net.slot) remove(at('m', id(s))).catch(() => {}); }),
       onChildAdded(at('w'), s => h.take(s.key, +s.val() || 0, loaded)), onValue(at('w'), () => { loaded = true; }, {onlyOnce:true}),
       onChildAdded(at('e', net.slot), s => { const v = s.val(); remove(s.ref).catch(() => {}); if (v && v.m) h.hit(v.f|0, v.m); }),
+      onChildAdded(at('m'), said), onChildChanged(at('m'), said), onValue(at('m'), () => { heard = true; }, {onlyOnce:true}),      // 들어오기 전에 한 말은 보이지 않는다
       onValue(at('c', net.slot), s => { stamp = +s.val() || 0; }),
       onValue(ref(db, '.info/serverTimeOffset'), s => { if (!pings.length) offset = Date.now() - performance.now() + (s.val() || 0); }),
       onValue(ref(db, '.info/connected'), s => {
@@ -142,13 +145,17 @@ export function createNet(h){
 
   net.enter = (code, name) => { want = PLAZA_RE.test(code) ? code : ''; net.plaza = !code || !!want; net.code = net.plaza ? '' : code; net.name = cleanName(name); net.slot = -1; held = {code:'', k:-1}; net.on = true; clearInterval(timer); timer = setInterval(tick, TICK); attempt(++gen); };
   net.leave = async () => {
-    const was = live; net.on = live = false; gen++; clearInterval(timer); clearInterval(pingT); clearTimeout(retryT); unlisten(); if (!was) return;
+    const was = live; clearTimeout(wipeT); net.on = live = false; gen++; clearInterval(timer); clearInterval(pingT); clearTimeout(retryT); unlisten(); if (!was) return;
     if (people.size === 1) await Promise.all([remove(at('w')), remove(at('e'))]).catch(() => {});
-    await Promise.all([remove(at('c', net.slot)), remove(at('p', net.slot))]).catch(() => {});
+    await Promise.all([remove(at('c', net.slot)), remove(at('p', net.slot)), remove(at('m', net.slot))]).catch(() => {});
   };
   // 튕긴 바로 그 순간의 움직임을 기다리지 않고 보낸다
   net.sync = () => { if (live) post(h.mine()); };
   net.take = (key, ang) => { if (live) set(at('w', key), Math.round(ang*100)/100).catch(() => {}); };
+  net.say = text => {
+    if (!live) return Promise.reject(new Error('off')); const r = at('m', net.slot); clearTimeout(wipeT);
+    return set(r, {u:uid, m:text, t:serverTimestamp()}).then(() => { clearTimeout(wipeT); wipeT = setTimeout(() => { if (live) remove(r).catch(() => {}); }, 10000); });
+  };
   net.hit = (to, m) => live ? push(at('e', to), {f:net.slot, m}) : Promise.reject(new Error('off'));
   return net;
 }

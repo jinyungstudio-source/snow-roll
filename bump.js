@@ -5,7 +5,13 @@ import { glide } from './motion.js';
 
 export const GAP = 700;     // 같은 두 사람은 이 시간(ms) 안에 한 번만 부딪힌다
 export const TOL = .35;     // 시계 오차만큼 봐주는 거리(m)
-export const CAP = 10000;   // 한 번에 오가는 최대 점수
+export const SOFT = 10000;  // 이만큼까지는 점수에 비례해 뺏고, 그 위로는 완만하게 늘어난다
+export const MOST = .6;     // 한 번에 뺏는 최대 비율
+export const CAP = 100000;  // 말이 안 되는 값을 막는 마지막 선. 보통 플레이로는 닿지 않는다
+const OLD_CAP = 10000;      // 13판까지의 상한. 아직 새로고침하지 않은 사람과 부딪히면 양쪽 점수가 어긋나지 않게 이 상한을 쓴다
+// 비율을 곱할 바탕 점수. 큰 점수를 한 번에 다 잃지 않으면서도 부딪힐 때마다 값이 달라진다
+export const pot = had => had <= SOFT ? had : Math.sqrt(had*SOFT);
+export const most = had => Math.min(had, CAP, Math.max(10, Math.round(pot(had)*MOST)));
 export const LEADER = 1, REVENGE = 2, STREAK = 4, SMALL = 8, SHIELD = 16;
 export const KINDS = ['draw', 'head', 'side', 'rear', 'slam'];
 const KIND_X = {head:1.25, side:1.1, rear:1, slam:1.6};
@@ -41,15 +47,16 @@ export function outcome(a, b){
   if (w.streak > 0){ x *= 1 + .15*Math.min(3, w.streak); res.bits |= STREAK; }
   if (l.r > w.r*1.35){ x *= 1.4; res.bits |= SMALL; }
   const had = Math.max(0, Math.floor(l.score));
-  res.n = Math.min(had, CAP, Math.max(10, Math.round(had*Math.min(.6, (.04 + .26*Math.pow(res.power, 1.3))*x))));
+  res.n = Math.min(had, a.old || b.old ? OLD_CAP : CAP, Math.max(10, Math.round(pot(had)*Math.min(MOST, (.04 + .26*Math.pow(res.power, 1.3))*x))));
   return res;
 }
 
+// 점수 끝의 .5는 새 판이라는 표시다. 옛 판은 소수점을 버리므로 그대로 알아듣는다
 const N = 14, r2 = v => Math.round(v*100)/100;
-const pack = s => ['c', Math.round(s.t), r2(s.x), r2(s.y), r2(s.z), r2(s.vx), r2(s.vy), r2(s.vz), r2(s.r), s.air ? 1 : 0, s.guard ? 1 : 0, s.grudge ? 1 : 0, s.streak|0, s.top ? 1 : 0, Math.floor(s.score)].join(',');
+const pack = s => ['c', Math.round(s.t), r2(s.x), r2(s.y), r2(s.z), r2(s.vx), r2(s.vy), r2(s.vz), r2(s.r), s.air ? 1 : 0, s.guard ? 1 : 0, s.grudge ? 1 : 0, s.streak|0, s.top ? 1 : 0, Math.floor(s.score) + .5].join(',');
 function unpack(l){
   if (l.length !== N || !l.every(v => isFinite(v))) return null;
-  const s = {t:l[0], x:l[1], y:l[2], z:l[3], vx:l[4], vy:l[5], vz:l[6], r:clamp(l[7], .8, 6), air:l[8], guard:l[9], grudge:l[10], streak:clamp(l[11], 0, 3), top:l[12], score:Math.max(0, l[13])};
+  const s = {t:l[0], x:l[1], y:l[2], z:l[3], vx:l[4], vy:l[5], vz:l[6], r:clamp(l[7], .8, 6), air:l[8], guard:l[9], grudge:l[10], streak:clamp(l[11], 0, 3), top:l[12], score:Math.max(0, Math.floor(l[13])), old:l[13] % 1 ? 0 : 1};
   return speed(s) < 60 ? s : null;
 }
 // io: slot() 내 자리, now(), send(자리, 글) → Promise, at(t) 그 시각 내 상태, info(자리) → {score, guard, grudge, streak, top, away}, bounce(자리, 나, 상대), result(자리, 결과)
@@ -70,7 +77,9 @@ export function createDuel(io){
       if (p[0] === 'c') return claim(k, unpack(l));
       if (p[0] === 'v' && l.length === 8 && l.every(v => isFinite(v)) && wait.get(k) === l[0]){
         wait.delete(k); if (l[1] === 2){ last.delete(k); mine.delete(k); return; }   // 상대 기록으로는 닿지 않았다. 바로 다시 부딪힐 수 있다
-        io.result(k, {win:l[1], n:Math.max(0, Math.min(CAP, l[2])), kind:KINDS[l[3]] || 'side', bits:l[4], power:l[5]/100, me:l[6], them:l[7]});
+        // 내가 잃을 때는 내 점수로 잃을 수 있는 만큼까지만 믿는다. 옛 판이 정한 결과는 옛 계산(비율 그대로, 1만까지)까지 받아들인다
+        const own = mine.get(k), had = own ? Math.max(0, Math.floor(own.score)) : 0, top = l[1] < 0 && own ? Math.max(most(had), Math.min(OLD_CAP, Math.round(had*MOST))) : CAP;
+        io.result(k, {win:l[1], n:Math.max(0, Math.min(top, l[2])), kind:KINDS[l[3]] || 'side', bits:l[4], power:l[5]/100, me:l[6], them:l[7]});
       }
     },
     forget(k){ last.delete(k); mine.delete(k); wait.delete(k); }
@@ -85,7 +94,7 @@ export function createDuel(io){
     wait.delete(k);
     if (!hit){ if (seen){ last.delete(k); mine.delete(k); } tell(k, ['v', id, 2, 0, 0, 0, 0, 0, 0].join(',')).catch(() => {}); return; }
     last.set(k, Math.max(a.t, seen ? own.t : 0));
-    const b = Object.assign(hit.B, {score:info.score, grudge:info.grudge, streak:info.streak, top:info.top, guard:info.guard || hit.B.guard}), r = outcome(Object.assign(hit.A, {guard:a.guard}), b);
+    const b = Object.assign(hit.B, {score:info.score, grudge:info.grudge, streak:info.streak, top:info.top, guard:info.guard || hit.B.guard}), r = outcome(Object.assign(hit.A, {guard:a.guard, old:a.old}), b);
     if (!seen){ mine.set(k, b); io.bounce(k, b, hit.A); }
     // 상대에게 전해진 뒤에만 내 점수도 바꾼다
     tell(k, ['v', id, r.win, r.n, KINDS.indexOf(r.kind), r.bits, Math.round(r.power*100), r2(r.va), r2(r.vb)].join(','))

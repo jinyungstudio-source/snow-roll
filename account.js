@@ -121,10 +121,10 @@ export function createAccount(h){
 
   /* ---- 신고 ---- */
   // 같은 사람을 하루에 여러 번 신고하면 규칙이 막는다. 이미 접수된 것이므로 성공으로 본다
-  const report = (uid, n, r) => set(R(`reports/${uid}/${auth.currentUser.uid}`), {n, r, t:T()}).catch(e => { if (!/permission/i.test(String(e && (e.code || e.message)))) throw e; });
+  const report = (uid, n, r, m) => set(R(`reports/${uid}/${auth.currentUser.uid}`), Object.assign({n, r, t:T()}, m ? {m} : null)).catch(e => { if (!/permission/i.test(String(e && (e.code || e.message)))) throw e; });
   async function reports(){
     const v = await val('reports') || {};
-    return Object.keys(v).map(uid => { const l = Object.keys(v[uid]).map(k => v[uid][k]).sort((a, b) => b.t - a.t); return {uid, n:l[0].n, count:l.length, reasons:l.map(x => x.r).filter((x, i, a) => a.indexOf(x) === i), t:l[0].t}; }).sort((a, b) => b.count - a.count || b.t - a.t);
+    return Object.keys(v).map(uid => { const l = Object.keys(v[uid]).map(k => v[uid][k]).sort((a, b) => b.t - a.t); return {uid, n:l[0].n, count:l.length, reasons:l.map(x => x.r).filter((x, i, a) => a.indexOf(x) === i), said:l.map(x => x.m).filter((x, i, a) => x && a.indexOf(x) === i).slice(0, 5), t:l[0].t}; }).sort((a, b) => b.count - a.count || b.t - a.t);
   }
   // 이름을 지우고 다시 못 쓰게 한다. 이미 다른 이름으로 바꿨으면 신고된 이름만 막는다
   async function removeName(uid, n){
@@ -136,6 +136,8 @@ export function createAccount(h){
     }
     return update(R('/'), u);
   }
+  // 채팅만 막는다. 되돌리려면 콘솔에서 muted/<uid>를 지운다
+  const mute = uid => update(R('/'), {['muted/' + uid]:true, ['reports/' + uid]:null});
   const dismiss = uid => set(R('reports/' + uid), null);
 
   /* ---- 의견 ---- */
@@ -168,7 +170,7 @@ export function createAccount(h){
     await deleteUser(user).catch(() => signOut(auth));   // 로그인한 지 오래면 구글 연결만 끊는다. 자료는 이미 지워졌다
   }
   return {
-    me, save, rename, search, person, befriend, decline, unfriend, report, reports, removeName, dismiss, feedback, letters, discard, signOut:out, erase,
+    me, save, rename, search, person, befriend, decline, unfriend, report, reports, removeName, mute, dismiss, feedback, letters, discard, signOut:out, erase,
     signIn: () => signInWithPopup(auth, new GoogleAuthProvider()),
     enter: (id, pw) => signInWithEmailAndPassword(auth, id + MAIL, pw), join: (id, pw) => createUserWithEmailAndPassword(auth, id + MAIL, pw),
     setRoom(r){ room = r; if (me.ready) set(R('presence/' + me.uid), here()).catch(() => {}); }

@@ -24,7 +24,7 @@ button,input,textarea{font:inherit}button{cursor:pointer}
 #score{position:absolute;left:20px;top:18px;padding:8px 18px 10px;border-radius:20px;background:rgba(24,38,74,.34)}
 #sc{display:inline-block;font:700 48px/1.05 'Gowun Batang',serif;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
 #mult{margin-left:10px;font:700 22px/1 'Gowun Batang',serif;font-variant-numeric:tabular-nums;transition:color .3s}#mult.hot{color:#ffdf9a}
-#sub{font-size:16px;margin-top:2px}
+#sub{font-size:16px;margin-top:2px}@media(max-width:900px){.long #sc{font-size:30px}.long #mult{font-size:17px}}
 #mid{position:absolute;left:0;right:0;top:20px;text-align:center}
 #board{list-style:none;display:inline-block;margin:0;padding:8px 16px;border-radius:18px;background:rgba(24,38,74,.34);text-align:left;font-size:16px;line-height:1.7}
 #board li{display:flex;align-items:center;opacity:.85}#board li.me{opacity:1;font-weight:700}
@@ -99,15 +99,22 @@ input::placeholder{color:#68759a}
 #tools svg{width:22px;height:22px;display:block;margin:auto;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #mute .x{display:none}#mute.off .x{display:block}#mute.off .w{display:none}
 #pause{display:none}.playing #pause{display:inline-block}
+#chatL{position:fixed;left:20px;bottom:24px;width:300px;display:none;pointer-events:none;z-index:3}.playing.talk #chatL{display:block}#chatL p{width:fit-content;max-width:100%;margin-top:4px;padding:4px 12px;border-radius:14px;background:rgba(24,38,74,.5);font-size:15px;line-height:1.45;word-break:break-word;text-wrap:wrap;transition:opacity .6s}#chatL i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}#chatL .old{opacity:0}.chat #chatL .old{opacity:1}#chatL .fail{color:#ffd9b0}
+body:not(.chat) #chatL p:nth-last-child(n+5){display:none}.touch:not(.chat) #chatL p:nth-last-child(n+4){display:none}.chat #chatL{bottom:82px}.chat #hint{opacity:0}
+#chatF{position:fixed;left:20px;bottom:22px;width:340px;max-width:calc(100% - 40px);display:flex;z-index:7}#chatF .s{flex:none;margin-left:8px;white-space:nowrap;border-radius:14px;font-weight:700}
+#chatB{position:fixed;right:20px;top:204px;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:var(--glass);color:#fff;display:none;z-index:3}#chatB:hover{background:var(--glass2)}#chatB svg{display:block;width:22px;height:22px;margin:auto;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}.playing.talk #chatB{display:block}.upd #chatF{bottom:94px}.upd #chatL{bottom:96px}.upd.chat #chatL{bottom:154px}
+.touch #chatL{left:12px;width:calc(100% - 150px);max-width:320px}.touch #chatF{left:12px;right:12px;top:12px;bottom:auto;width:auto;max-width:560px}.touch.chat #chatL{top:72px;bottom:auto;width:calc(100% - 24px)}.touch.chat #score,.touch.chat #mid,.touch.chat #tools,.touch.chat #radar,.touch.chat #chatB{visibility:hidden}
 #jump{position:fixed;right:26px;bottom:34px;width:84px;height:84px;border-radius:50%;border:2px solid rgba(255,255,255,.7);background:rgba(24,38,74,.4);color:#fff;font-size:16px;display:none;z-index:3}
 .touch.playing #jump{display:block}.touch #hint{bottom:136px}
 #joy{position:fixed;width:116px;height:116px;margin:-58px 0 0 -58px;border-radius:50%;border:2px solid rgba(255,255,255,.55);display:none;pointer-events:none;z-index:3}
 #joy i{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px;border-radius:50%;background:rgba(255,255,255,.7)}
 button:focus,input:focus,textarea:focus,a:focus{outline:3px solid var(--ice);outline-offset:3px}
 button:focus:not(:focus-visible),a:focus:not(:focus-visible){outline:none}
-@media(max-width:600px){#toast.big{top:24%}#top{left:12px;top:12px}#score{left:12px;top:12px;padding:6px 14px 8px;border-radius:18px}.touch.playing #up{bottom:134px}.touch.upd #hint{bottom:206px}#sc{font-size:36px}#sub{font-size:14px}#tools{right:12px;top:12px}#radar{right:12px;top:64px;width:96px;height:96px}#mid{top:96px;left:12px;right:120px;text-align:left}#wait{padding-left:4px}#board{font-size:14px;padding:6px 14px}#board span{width:6em}#wait{font-size:14px}#toast{font-size:20px}}
+@media(max-width:600px){#toast.big{top:24%}#top{left:12px;top:12px}#score{left:12px;top:12px;padding:6px 14px 8px;border-radius:18px}.touch.playing #up{bottom:134px}.touch.upd #hint{bottom:206px}#sc{font-size:36px}#sub{font-size:14px}#tools{right:12px;top:12px}#radar{right:12px;top:64px;width:96px;height:96px}#chatB{right:12px;top:168px}#mid{top:96px;left:12px;right:120px;text-align:left}#wait{padding-left:4px}#board{font-size:14px;padding:6px 14px}#board span{width:6em}#wait{font-size:14px}#toast{font-size:20px}}
+@media(max-width:600px){.long #sc{font-size:26px}.long #mult{margin-left:6px;font-size:15px}}
+@media(max-width:360px){.long #board span{width:4.4em}}
 @media(max-width:600px) and (max-height:640px){#home{padding-top:44px}}
-@media(max-height:460px){#nav button{min-height:44px;padding:4px}#nav svg{display:none}#nav{margin-top:8px}h1{font-size:44px;margin-bottom:6px}#keys{display:none}.b{min-height:46px;margin-top:8px}#home .b:first-of-type{margin-top:8px}#msg{min-height:1.5em}#joinF{margin-top:12px}}
+@media(max-height:460px){#chatB{right:156px;top:72px}#nav button{min-height:44px;padding:4px}#nav svg{display:none}#nav{margin-top:8px}h1{font-size:44px;margin-bottom:6px}#keys{display:none}.b{min-height:46px;margin-top:8px}#home .b:first-of-type{margin-top:8px}#msg{min-height:1.5em}#joinF{margin-top:12px}}
 @media(prefers-reduced-motion:reduce){#toast b{animation:none}#hud,#veil,#toast,#hint{transition:none}}
 </style>
 </head>
@@ -195,8 +202,9 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible){outline:none}
     <button class="t back" type="button">나중에 하기</button>
   </section>
   <section id="report" hidden>
-    <h2 tabindex="-1">이름 신고하기</h2>
+    <h2 tabindex="-1">신고하기</h2>
     <p>‘<span id="reportN"></span>’, 어떤 점이 문제인가요?</p>
+    <p id="reportC" class="dim"></p>
     <div id="reportL"></div>
     <button class="t back" type="button">돌아가기</button>
   </section>
@@ -215,6 +223,9 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible){outline:none}
   <div id="toast" role="status"></div>
   <div id="hint"></div>
 </div>
+<div id="chatL" class="sh" role="log" aria-live="polite" aria-label="채팅"></div>
+<form id="chatF" hidden><input id="chatI" maxlength="40" autocomplete="off" enterkeyhint="send" placeholder="한마디 하기" aria-label="채팅 내용"><button id="chatS" class="s" type="submit">보내기</button></form>
+<button id="chatB" type="button" aria-label="채팅하기" title="채팅 (Enter)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H11l-4.500 4v-4H4z"/></svg></button>
 <div id="top" hidden><button id="newsB" type="button">공지<i id="newsD" hidden></i></button><button id="askB" type="button" hidden>문의</button></div>
 <div id="up" role="status" hidden><span>새 버전이 나왔어요</span><button id="upB" class="s" type="button">새로고침</button><button id="upX" type="button" aria-label="나중에 하기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button></div>
 <div id="tools">
@@ -226,6 +237,6 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible){outline:none}
 addEventListener('error', e => { const l = document.getElementById('load'); if (l) l.textContent = '불러오지 못했어요. 새로고침해 주세요. (' + (e.message || '네트워크') + ')'; });
 setTimeout(() => { if (!window.__snowReady){ const l = document.getElementById('load'); if (l) l.textContent = '조금 오래 걸리네요… 네트워크를 확인하고 새로고침해 주세요.'; } }, 20000);
 </script>
-<script src="game.bundle.js?v=13"></script>
+<script src="game.bundle.js?v=14"></script>
 </body>
 </html>

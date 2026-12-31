@@ -11,6 +11,7 @@ import { turning, predict, sample, sweep } from './motion.js';
 import { weekId, addWeek, weekScore } from './week.js';
 import { createSocial } from './social.js';
 import { createNews } from './news.js';
+import { createChat } from './chat.js';
 
 const $ = id => document.getElementById(id);
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1110,6 +1111,7 @@ addEventListener('keydown', e => {
   else if (e.code === 'Space'){ e.preventDefault(); if (!playing && ready) start(); else jumpQ = .15; }
   else if (e.code === 'Escape' || e.code === 'KeyP') togglePause();
   else if (e.code === 'KeyM') toggleMute();
+  else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && !e.repeat && chat.can()){ e.preventDefault(); chat.show(); }
 });
 addEventListener('keyup', e => { if (MAP[e.code]) keys[MAP[e.code]] = 0; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = 0; });
@@ -1208,13 +1210,13 @@ let hintT = 0;
 function hint(txt){ setText($('hint'), txt); $('hint').classList.add('show'); clearTimeout(hintT); hintT = setTimeout(() => $('hint').classList.remove('show'), 9000); }
 function start(){
   initAudio();
-  if (!started) hint(net.on ? '더 빠른 쪽이 점수를 뺏어요. 세게 부딪힐수록 많이!' : '굴릴수록 커져요. 커지면 나무도 넘길 수 있어요.');
+  if (!started) hint(net.on ? '더 빠른 쪽이 점수를 뺏어요. 세게 부딪힐수록 많이!' + (coarse ? '' : ' 채팅은 Enter.') : '굴릴수록 커져요. 커지면 나무도 넘길 수 있어요.');
   playing = true; paused = false; started = true;
   document.body.classList.add('playing'); $('top').hidden = true; $('veil').classList.add('off'); $('hud').classList.add('on'); newsLine();
 }
 function togglePause(){
   if (!started) return;
-  paused = !paused; playing = !paused; releasePointers(); for (const k in keys) keys[k] = 0;
+  chat.hide(); paused = !paused; playing = !paused; releasePointers(); for (const k in keys) keys[k] = 0;
   if (paused){
     if (!net.on) rollG?.gain.setTargetAtTime(0, ac.currentTime, .03);
     flush(true); recLine(); view(net.on ? 'room' : 'home'); setText($('lead'), '잠시 멈췄어요. 눈은 계속 내리고 있어요.');
@@ -1282,6 +1284,7 @@ const netH = {
   state(k, s){ if (names.has(k)) other(k).push(s); },
   joined(near){ enterRoom(near); },
   hit(f, m){ if (others.has(f)) duel.receive(f, m); },
+  say(k, uid, text){ if (names.has(k)) chat.receive(k, uid, text); },
   take(key, ang, live){
     if (taken.has(key)) return; taken.add(key); worldDirty = true;
     const o = live && obstacles.find(v => v.key === key); if (o) breakFx(o, Math.sin(ang), Math.cos(ang));
@@ -1290,6 +1293,10 @@ const netH = {
   near(){ let d = 1e9; others.forEach(o => { if (o.s && o.away !== 1) d = Math.min(d, Math.hypot(o.x-P.x, o.z-P.z)); }); return d; }
 };
 
+const chat = createChat({
+  can: () => net.on && names.size > 1 && netState === 'on', send: t => net.say(t), me: () => ({n:names.get(net.slot) || '나', k:net.slot}), name: k => names.get(k) || '눈덩이', color: k => COLORS[k],
+  opened(){ releasePointers(); for (const k in keys) keys[k] = 0; $('hint').classList.remove('show'); }
+});
 // 친구 가까이에 내려앉는다. 자리마다 방향이 달라 겹치지 않는다
 function beside(x, z){ const a = Math.max(0, net.slot)/8*Math.PI*2; return [x + Math.sin(a)*12, z + Math.cos(a)*12, a]; }
 function goTo(k){ const o = others.get(k); if (!o || !o.s) return; place(...beside(o.x, o.z)); start(); }
@@ -1464,6 +1471,7 @@ function enterRoom(near){
 function roomLine(){
   const w = net.on && (netState === 'connecting' || netState === 'offline');
   setText($('wait'), !net.on ? '' : w ? '다시 연결하는 중' : names.size < 2 ? (net.plaza ? '모두의 눈밭 · 지금은 혼자예요' : `방 ${net.code} · 친구를 기다리는 중`) : '');
+  document.body.classList.toggle('talk', chat.can()); if (!chat.can()) chat.hide();
   $('invite').hidden = !(net.on && !net.plaza && !w && names.size < 2);
 }
 function toRoomForm(msg){ view('together'); $('nameBox').hidden = !!(me() && me().name); setText($('msg'), msg || ''); busy(false); }
@@ -1513,7 +1521,7 @@ $('invite').onclick = $('copy').onclick = e => { e.currentTarget.blur(); share(e
 
 const el = {sc:$('sc'), sub:$('sub'), mult:$('mult')};
 function hud(){
-  setText(el.sc, fmt(score())); setText(el.sub, `지름 ${(P.r*2).toFixed(2)} m${net.on ? ` · ${Math.round(Math.hypot(P.vx, P.vz)*3.6)} km/h` : ''}`);
+  setText(el.sc, fmt(score())); document.body.classList.toggle('long', score() >= 1e5); setText(el.sub, `지름 ${(P.r*2).toFixed(2)} m${net.on ? ` · ${Math.round(Math.hypot(P.vx, P.vz)*3.6)} km/h` : ''}`);
   const m = mult(); setText(el.mult, `×${m.toFixed(1)}`); el.mult.classList.toggle('hot', m >= 2);
   if (net.on){ roomLine(); drawBoard(); drawRadar(); others.forEach(o => { o.kmh = Math.round(Math.hypot(o.vx, o.vz)*3.6); }); }
 }
@@ -1805,7 +1813,7 @@ async function google(){
   }
   $('googleB').disabled = false;
 }
-const social = createSocial({
+const social = createSocial({ chat,
   acc: () => account, me, score, total: () => save.total, best: () => save.best, now: clock, fmt, open: openView, back, at: () => at, note, online, google, version: () => news.version, wipe,
   home(){ view('home'); recLine(); }, join: code => { view('together'); connect(code); }, joinable: () => !net.on && !embedded,
   extra: () => [foundText(), `굴린 거리 ${fmt(save.totalDist)} m`].filter(Boolean), suggest: () => myName && !nameError(myName) ? myName : iceName(), named(){ save.named = 1; persist(); }
